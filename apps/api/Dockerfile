@@ -12,6 +12,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app .
+RUN mkdir -p /data/mail && chown "$APP_UID:$APP_UID" /data/mail
 EXPOSE 8080
 USER $APP_UID
 ENTRYPOINT ["dotnet", "Switchyard.Api.dll"]

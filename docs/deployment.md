@@ -13,8 +13,16 @@ without deleting those volumes.
 
 The API applies EF Core migrations before listening and optionally creates a
 local-only demo account. Its `/health` endpoint checks database connectivity; the
-web container waits for that health check. The mail provider writes `.eml` files
-to a bind-mounted ignored directory.
+web container waits for that health check. The development mail provider writes
+`.eml` files to the Docker-managed `mail-outbox-data` volume, whose image
+ownership lets the non-root API write consistently on Linux and macOS.
+
+Registration exposes its OTP only in the explicitly labeled Development preview.
+Inspect other local reset/invitation messages without copying the volume:
+
+```bash
+docker compose exec api sh -lc 'ls -1t /data/mail | head'
+```
 
 ## Configuration
 

@@ -67,7 +67,7 @@ services:
       SECURITY_ASSESSMENT_DEMO_URL: http://demo-store:3001
       ASPNETCORE_URLS: http://+:8080
     ports: ["8080:8080"]
-    volumes: ["./infra/mail/outbox:/data/mail"]
+    volumes: ["mail-outbox-data:/data/mail"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -86,6 +86,7 @@ services:
       DATABASE_URL: Host=postgres;Port=5432;Database=${POSTGRES_DB:-switchyard};Username=${POSTGRES_USER:-switchyard};Password=${POSTGRES_PASSWORD:-local-development-only}
       REDIS_URL: redis:6379
     depends_on:
+      api: { condition: service_healthy }
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
 
@@ -138,3 +139,4 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  mail-outbox-data:

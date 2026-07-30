@@ -526,6 +526,16 @@ to their own `localhost:8080`.
   mitigation keeps supported ESLint 9 and resolves legacy `minimatch@3.1.5` to
   patched `minimatch@10.2.6`; local lint and `pnpm audit --audit-level high`
   both pass after the change.
+- The next clean Linux CI run passed CodeQL, dependency audit, containers,
+  Gitleaks, .NET, Python, TypeScript and the load test. E2E then exposed two
+  environment assumptions: the non-root API could not write a host bind-mounted
+  mail outbox, and billing tests assumed Stripe secrets existed in CI.
+- The development outbox is now a Docker-managed volume owned for the non-root
+  API user, the worker waits for the migration-owning API health check, and E2E
+  validates both configured and fail-closed Stripe/GitHub states. Local
+  Playwright passes 14/14 in Chromium and Firefox, the API suite passes 39/39,
+  all workspace lint/typecheck/tests/builds pass and the dependency audit has no
+  known vulnerability.
 - Provider-side revocation of the disclosed Stripe/OpenAI keys is not claimed:
   OpenAI is already absent from local configuration, but the authenticated
   provider dashboards are not available to the integrated browser and API keys
@@ -534,8 +544,10 @@ to their own `localhost:8080`.
 
 ## Remaining limitations, not incomplete phases
 
-- GitHub-hosted CI and tag publishing cannot be reported as executed until this local
-  repository is pushed to a remote.
+- The public repository and GitHub-hosted CI now exist. A signed version tag and
+  package/image release remain separate release operations; the Phase 29
+  production-operations gate remains open until the current clean-clone CI run
+  completes.
 - The local repository integration now contacts the registered GitHub App and
   synchronizes repository metadata. A public HTTPS webhook endpoint is still
   required for provider-pushed local updates. Source scanning, checks and
