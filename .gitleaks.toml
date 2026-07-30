@@ -1,0 +1,15 @@
+title = "Switchyard secret scanning"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated build and test output; all paths are also Git-ignored."
+paths = [
+  '''(^|/)\.next/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)TestResults/''',
+  '''(^|/)playwright-report/''',
+  '''(^|/)test-results/''',
+  '''(^|/)(bin|obj|dist|coverage)/'''
+]

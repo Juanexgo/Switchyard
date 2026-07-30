@@ -1,0 +1,23 @@
+node_modules/
+.next/
+dist/
+coverage/
+bin/
+obj/
+build/
+__pycache__/
+*.py[cod]
+*.egg-info/
+# A malformed Windows-style build path can be produced by tooling on macOS.
+bin\\Debug/
+bin\\Release/
+.env
+.env.local
+.DS_Store
+infra/mail/outbox/*.eml
+!.gitkeep
+TestResults/
+playwright-report/
+test-results/
+backups/
+*.tsbuildinfo

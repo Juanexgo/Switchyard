@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Switchyard.Api</RootNamespace>
+    <UserSecretsId>switchyard-api-local</UserSecretsId>
+    <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.3">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.17.0" />
+    <PackageReference Include="OpenTelemetry.Exporter.Prometheus.AspNetCore" Version="1.17.0-beta.1" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.17.0" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.17.0" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" Version="1.17.0" />
+    <PackageReference Include="StackExchange.Redis" Version="2.12.8" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="Program.cs" />
+    <Compile Include="Domain.cs" />
+    <Compile Include="FeatureManagementEndpoints.cs" />
+    <Compile Include="EvaluationEngine.cs" />
+    <Compile Include="EvaluationEndpoints.cs" />
+    <Compile Include="ConfigurationChangeStream.cs" />
+    <Compile Include="RedisConfigurationSubscriber.cs" />
+    <Compile Include="RolloutEndpoints.cs" />
+    <Compile Include="Observability.cs" />
+    <Compile Include="SecurityAssessmentEndpoints.cs" />
+    <Compile Include="BillingEndpoints.cs" />
+    <Compile Include="AiTargetingEndpoints.cs" />
+    <Compile Include="GitHubIntegrationEndpoints.cs" />
+    <Compile Include="Migrations/20260717083950_InitialFoundation.cs" />
+    <Compile Include="Migrations/20260717083950_InitialFoundation.Designer.cs" />
+    <Compile Include="Migrations/20260720205749_FeatureManagement.cs" />
+    <Compile Include="Migrations/20260720205749_FeatureManagement.Designer.cs" />
+    <Compile Include="Migrations/20260720213211_EvaluationEngine.cs" />
+    <Compile Include="Migrations/20260720213211_EvaluationEngine.Designer.cs" />
+    <Compile Include="Migrations/20260721004919_DurableRollouts.cs" />
+    <Compile Include="Migrations/20260721004919_DurableRollouts.Designer.cs" />
+    <Compile Include="Migrations/20260723091222_IdentitySecurityHardening.cs" />
+    <Compile Include="Migrations/20260723091222_IdentitySecurityHardening.Designer.cs" />
+    <Compile Include="Migrations/20260728074459_UnifiedIdentityBilling.cs" />
+    <Compile Include="Migrations/20260728074459_UnifiedIdentityBilling.Designer.cs" />
+    <Compile Include="Migrations/20260730043647_GitHubRepositoryIntegration.cs" />
+    <Compile Include="Migrations/20260730043647_GitHubRepositoryIntegration.Designer.cs" />
+    <Compile Include="Migrations/AppDbContextModelSnapshot.cs" />
+  </ItemGroup>
+</Project>

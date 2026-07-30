@@ -1,0 +1,29 @@
+{
+  "name": "switchyard",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:python": "PYTHONPATH=packages/python-sdk/src python3 -W error::ResourceWarning -m unittest discover -s packages/python-sdk/tests -v",
+    "test:e2e": "playwright test",
+    "test:load": "node tests/load/evaluation-load.mjs",
+    "test:rollout-propagation": "node tests/rollout-propagation.mjs",
+    "portfolio:capture": "node tests/capture-portfolio.mjs"
+  },
+  "pnpm": {
+    "overrides": {
+      "postcss": "8.5.19",
+      "sharp": "0.35.0"
+    }
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.12.1",
+    "@playwright/test": "1.61.1"
+  }
+}
