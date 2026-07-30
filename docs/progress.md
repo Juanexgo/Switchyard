@@ -510,6 +510,28 @@ to their own `localhost:8080`.
   Manual synchronization is live; signed webhook delivery remains an explicit
   deployment prerequisite rather than a claimed local capability.
 
+## Phase 29 production operations — publication slice in progress
+
+- The complete initial publication candidate contains 183 source,
+  infrastructure, documentation and portfolio files. Generated .NET/Python
+  artifacts and local provider configuration are excluded. Gitleaks 8.28.0
+  scanned the exact Git index with no findings before publication.
+- The public repository `Juanexgo/Switchyard` now exists with `main` at commit
+  `e93ad7a`. The local checkout tracks its HTTPS origin.
+- The installed metadata-only GitHub App synchronized the new repository and
+  Switchyard maps it explicitly to the existing Demo Store project.
+- The first remote CI run proved .NET 39/39, Python 3.11/3.14 and Gitleaks, but
+  failed the TypeScript job on a newly published high-severity
+  `brace-expansion` advisory inherited through ESLint plugins. The compatible
+  mitigation keeps supported ESLint 9 and resolves legacy `minimatch@3.1.5` to
+  patched `minimatch@10.2.6`; local lint and `pnpm audit --audit-level high`
+  both pass after the change.
+- Provider-side revocation of the disclosed Stripe/OpenAI keys is not claimed:
+  OpenAI is already absent from local configuration, but the authenticated
+  provider dashboards are not available to the integrated browser and API keys
+  cannot revoke themselves. A replacement Stripe key is required before the
+  configured test billing credential can be removed without breaking checkout.
+
 ## Remaining limitations, not incomplete phases
 
 - GitHub-hosted CI and tag publishing cannot be reported as executed until this local

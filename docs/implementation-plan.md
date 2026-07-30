@@ -643,12 +643,13 @@ not become one opaque change.
 
 ### Slice A — Secure open-source publication and provider hygiene
 
-- [ ] generated artifacts are excluded and the complete publication candidate
+- [x] generated artifacts are excluded and the complete publication candidate
   passes a secret scan;
 - [ ] disclosed Stripe and OpenAI credentials are revoked at their providers;
-- [ ] a public `Juanexgo/Switchyard` repository is created from the reviewed
-  local monorepo and GitHub Actions execute on its initial commit;
-- [ ] the GitHub App synchronizes the new repository and maps it explicitly to
+- [x] a public `Juanexgo/Switchyard` repository is created from the reviewed
+  local monorepo;
+- [ ] GitHub Actions and CodeQL pass on the published `main` branch;
+- [x] the GitHub App synchronizes the new repository and maps it explicitly to
   the existing Demo Store Switchyard project;
 - [ ] any unused GitHub App private key/client secret is revoked only after the
   active local credential is verified.
