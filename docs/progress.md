@@ -536,6 +536,9 @@ to their own `localhost:8080`.
   Playwright passes 14/14 in Chromium and Firefox, the API suite passes 39/39,
   all workspace lint/typecheck/tests/builds pass and the dependency audit has no
   known vulnerability.
+- Published commit `b2c599d` passed GitHub Actions run `30591110573`, including
+  clean-clone container builds, basic load and cross-browser E2E. CodeQL run
+  `30591110578` passed for JavaScript/TypeScript, C# and Python.
 - Provider-side revocation of the disclosed Stripe/OpenAI keys is not claimed:
   OpenAI is already absent from local configuration, but the authenticated
   provider dashboards are not available to the integrated browser and API keys
@@ -544,10 +547,9 @@ to their own `localhost:8080`.
 
 ## Remaining limitations, not incomplete phases
 
-- The public repository and GitHub-hosted CI now exist. A signed version tag and
-  package/image release remain separate release operations; the Phase 29
-  production-operations gate remains open until the current clean-clone CI run
-  completes.
+- The public repository and GitHub-hosted CI now exist and the clean-clone gate
+  passes. A signed version tag and package/image release remain separate release
+  operations.
 - The local repository integration now contacts the registered GitHub App and
   synchronizes repository metadata. A public HTTPS webhook endpoint is still
   required for provider-pushed local updates. Source scanning, checks and

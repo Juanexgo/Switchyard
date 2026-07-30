@@ -648,7 +648,7 @@ not become one opaque change.
 - [ ] disclosed Stripe and OpenAI credentials are revoked at their providers;
 - [x] a public `Juanexgo/Switchyard` repository is created from the reviewed
   local monorepo;
-- [ ] GitHub Actions and CodeQL pass on the published `main` branch;
+- [x] GitHub Actions and CodeQL pass on the published `main` branch;
 - [x] the GitHub App synchronizes the new repository and maps it explicitly to
   the existing Demo Store Switchyard project;
 - [ ] any unused GitHub App private key/client secret is revoked only after the
