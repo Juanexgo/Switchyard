@@ -261,6 +261,76 @@ public sealed class FoundationApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Mfa_enrollment_blocks_password_only_login_and_recovery_codes_are_one_use()
+    {
+        var owner = await Register("mfa-owner@example.test", "MFA Owner");
+        var created = await owner.Post("/api/organizations", new { name = "MFA Tenant", slug = "mfa-tenant" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        var initialStatus = await owner.Get("/api/auth/mfa");
+        Assert.Contains("\"enabled\":false", await initialStatus.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await owner.Post("/api/auth/mfa/enrollment", new { currentPassword = "wrong-password-value" })).StatusCode);
+
+        var enrollmentResponse = await owner.Post("/api/auth/mfa/enrollment", new { currentPassword = "correct-horse-battery" });
+        Assert.Equal(HttpStatusCode.OK, enrollmentResponse.StatusCode);
+        var enrollment = await enrollmentResponse.Content.ReadFromJsonAsync<MfaEnrollmentResult>();
+        Assert.NotNull(enrollment);
+        Assert.Matches("^[A-Z2-7]{32}$", enrollment.Secret);
+
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var stored = await db.MfaEnrollments.SingleAsync();
+            Assert.StartsWith("v1.", stored.SecretCiphertext, StringComparison.Ordinal);
+            Assert.DoesNotContain(enrollment.Secret, stored.SecretCiphertext, StringComparison.Ordinal);
+        }
+
+        var confirmation = await owner.Post("/api/auth/mfa/enrollment/confirm", new { code = Totp(enrollment.Secret) });
+        Assert.Equal(HttpStatusCode.OK, confirmation.StatusCode);
+        var recovery = await confirmation.Content.ReadFromJsonAsync<MfaRecoveryResult>();
+        Assert.NotNull(recovery);
+        Assert.Equal(10, recovery.RecoveryCodes.Count);
+
+        var passwordOnly = await BrowserSession.Create(_factory.CreateClient());
+        var login = await passwordOnly.Post("/api/auth/login", new { email = "mfa-owner@example.test", password = "correct-horse-battery" });
+        Assert.Equal(HttpStatusCode.Accepted, login.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await passwordOnly.Get("/api/auth/me")).StatusCode);
+        var challenge = await login.Content.ReadFromJsonAsync<MfaChallengeResult>();
+        Assert.NotNull(challenge);
+        Assert.True(challenge.RequiresMfa);
+
+        var completed = await passwordOnly.Post("/api/auth/mfa/verify", new { challengeToken = challenge.ChallengeToken, code = recovery.RecoveryCodes[0] });
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+        passwordOnly.Capture(completed);
+        Assert.Equal(HttpStatusCode.OK, (await passwordOnly.Get("/api/auth/me")).StatusCode);
+
+        var replay = await BrowserSession.Create(_factory.CreateClient());
+        var replayLogin = await replay.Post("/api/auth/login", new { email = "mfa-owner@example.test", password = "correct-horse-battery" });
+        var replayChallenge = await replayLogin.Content.ReadFromJsonAsync<MfaChallengeResult>();
+        Assert.NotNull(replayChallenge);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await replay.Post("/api/auth/mfa/verify", new { challengeToken = replayChallenge.ChallengeToken, code = recovery.RecoveryCodes[0] })).StatusCode);
+
+        var replacementResponse = await passwordOnly.Post("/api/auth/mfa/recovery-codes", new { currentPassword = "correct-horse-battery", code = Totp(enrollment.Secret) });
+        Assert.Equal(HttpStatusCode.OK, replacementResponse.StatusCode);
+        var replacement = await replacementResponse.Content.ReadFromJsonAsync<MfaRecoveryResult>();
+        Assert.NotNull(replacement);
+        Assert.Equal(10, replacement.RecoveryCodes.Count);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await passwordOnly.Delete("/api/auth/mfa", new { currentPassword = "correct-horse-battery", code = replacement.RecoveryCodes[0] })).StatusCode);
+        Assert.Contains("\"enabled\":false", await (await passwordOnly.Get("/api/auth/mfa")).Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var normalLogin = await replay.Post("/api/auth/login", new { email = "mfa-owner@example.test", password = "correct-horse-battery" });
+        Assert.Equal(HttpStatusCode.OK, normalLogin.StatusCode);
+
+        await using var auditScope = _factory.Services.CreateAsyncScope();
+        var auditDb = auditScope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var actions = await auditDb.AuditEvents.Where(item => item.ResourceType == "user" && item.ActorUser!.NormalizedEmail == "MFA-OWNER@EXAMPLE.TEST")
+            .Select(item => item.Action).ToListAsync();
+        Assert.Contains("user.mfa.enabled", actions);
+        Assert.Contains("user.mfa.recovery_codes.regenerated", actions);
+        Assert.Contains("user.mfa.disabled", actions);
+    }
+
+    [Fact]
     public void Production_configuration_rejects_demo_or_insecure_values()
     {
         var insecure = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -283,7 +353,8 @@ public sealed class FoundationApiTests : IAsyncLifetime
             ["OTEL_EXPORTER_OTLP_ENDPOINT"] = "https://otel.example.com",
             ["EMAIL_PROVIDER"] = "resend",
             ["RESEND_API_KEY"] = "re_test_configuration_only",
-            ["EMAIL_FROM"] = "Switchyard <auth@example.com>"
+            ["EMAIL_FROM"] = "Switchyard <auth@example.com>",
+            ["MFA_ENCRYPTION_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
         }).Build();
         Program.ValidateProductionConfiguration(secure);
     }
@@ -309,6 +380,32 @@ public sealed class FoundationApiTests : IAsyncLifetime
     private sealed record CreatedOrganization(Guid Id);
     private sealed record CreatedInvitation(Guid Id);
     private sealed record CreatedSession(Guid Id, bool Current);
+    private sealed record MfaEnrollmentResult(string Secret);
+    private sealed record MfaRecoveryResult(List<string> RecoveryCodes);
+    private sealed record MfaChallengeResult(bool RequiresMfa, string ChallengeToken);
+
+    private static string Totp(string base32Secret)
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var buffer = 0;
+        var bitsLeft = 0;
+        var secret = new List<byte>();
+        foreach (var character in base32Secret)
+        {
+            buffer = (buffer << 5) | alphabet.IndexOf(character);
+            bitsLeft += 5;
+            if (bitsLeft < 8) continue;
+            secret.Add((byte)(buffer >> (bitsLeft - 8)));
+            bitsLeft -= 8;
+            buffer &= (1 << bitsLeft) - 1;
+        }
+        Span<byte> counter = stackalloc byte[8];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(counter, DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30);
+        var digest = HMACSHA1.HashData(secret.ToArray(), counter);
+        var offset = digest[^1] & 0x0f;
+        var value = ((digest[offset] & 0x7f) << 24) | (digest[offset + 1] << 16) | (digest[offset + 2] << 8) | digest[offset + 3];
+        return (value % 1_000_000).ToString("D6");
+    }
 }
 
 internal sealed class BrowserSession(HttpClient client, string csrf)
@@ -351,6 +448,12 @@ internal sealed class BrowserSession(HttpClient client, string csrf)
     public Task<HttpResponseMessage> Delete(string path)
     {
         var request = new HttpRequestMessage(HttpMethod.Delete, path);
+        request.Headers.Add("Cookie", _cookies); request.Headers.Add("X-CSRF-Token", csrf); return client.SendAsync(request);
+    }
+
+    public Task<HttpResponseMessage> Delete<T>(string path, T body)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Delete, path) { Content = JsonContent.Create(body) };
         request.Headers.Add("Cookie", _cookies); request.Headers.Add("X-CSRF-Token", csrf); return client.SendAsync(request);
     }
 }

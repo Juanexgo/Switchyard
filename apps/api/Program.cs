@@ -46,6 +46,7 @@ public partial class Program
         builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
         builder.Services.Configure<KestrelServerOptions>(options => options.Limits.MaxRequestBodySize = 1_048_576);
         builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
+        builder.Services.AddSingleton<MfaSecurity>();
         builder.Services.AddSingleton<FileEmailSender>();
         builder.Services.AddSingleton<ResendEmailSender>();
         builder.Services.AddSingleton<ILocalEmailSender>(services =>
@@ -270,6 +271,16 @@ public partial class Program
             && (!Uri.TryCreate(configuration["GITHUB_CALLBACK_URL"], UriKind.Absolute, out var githubCallback)
                 || githubCallback.Scheme != Uri.UriSchemeHttps))
             throw new InvalidOperationException("GITHUB_CALLBACK_URL must use HTTPS outside development.");
+        var mfaEncryptionKey = configuration["MFA_ENCRYPTION_KEY"];
+        try
+        {
+            if (string.IsNullOrWhiteSpace(mfaEncryptionKey) || Convert.FromBase64String(mfaEncryptionKey).Length != 32)
+                throw new InvalidOperationException("MFA_ENCRYPTION_KEY must be a base64-encoded 32-byte key outside development.");
+        }
+        catch (FormatException)
+        {
+            throw new InvalidOperationException("MFA_ENCRYPTION_KEY must be a base64-encoded 32-byte key outside development.");
+        }
     }
 
     private static void MapEndpoints(WebApplication app)
@@ -296,6 +307,7 @@ public partial class Program
         app.MapPost("/api/auth/password/change", ChangePassword).RequireRateLimiting("auth");
         app.MapPost("/api/auth/password/forgot", ForgotPassword).RequireRateLimiting("auth");
         app.MapPost("/api/auth/password/reset", ResetPassword).RequireRateLimiting("auth");
+        MfaEndpoints.Map(app);
 
         app.MapGet("/api/organizations", ListOrganizations);
         app.MapPost("/api/organizations", CreateOrganization);
@@ -390,7 +402,7 @@ public partial class Program
             : VerificationDelivery(user!.Email, verification, "A new verification code was sent."));
     }
 
-    private static async Task<IResult> Login(LoginRequest request, HttpContext context, AppDbContext db, IPasswordHasher<User> hasher)
+    private static async Task<IResult> Login(LoginRequest request, HttpContext context, AppDbContext db, IPasswordHasher<User> hasher, MfaSecurity mfa)
     {
         var email = NormalizeEmail(request.Email);
         var user = email is null ? null : await db.Users.SingleOrDefaultAsync(x => x.NormalizedEmail == email);
@@ -413,6 +425,8 @@ public partial class Program
             return Results.Problem(statusCode: 403, title: "Email verification required.", detail: "Verify the six-digit code before signing in.");
         user.FailedLoginCount = 0;
         user.LockoutEnd = null;
+        if (user.MfaEnabledAt is not null)
+            return await MfaEndpoints.BeginLogin(user, db, mfa);
         user.LastLoginAt = now;
         await IssueSession(context, db, user.Id);
         return Results.Ok(new { user.Id, user.Email, user.DisplayName });
@@ -703,7 +717,7 @@ public partial class Program
         return Results.NoContent();
     }
 
-    private static async Task IssueSession(HttpContext context, AppDbContext db, Guid userId)
+    internal static async Task IssueSession(HttpContext context, AppDbContext db, Guid userId)
     {
         var token = NewToken(32); var lifetime = TimeSpan.FromDays(14);
         var now = DateTimeOffset.UtcNow;
@@ -736,7 +750,7 @@ public partial class Program
         return session?.User;
     }
 
-    private static async Task<UserSession?> CurrentSession(HttpContext context, AppDbContext db)
+    internal static async Task<UserSession?> CurrentSession(HttpContext context, AppDbContext db)
     {
         var token = context.Request.Cookies[SessionCookie]; if (string.IsNullOrWhiteSpace(token)) return null;
         var hash = Hash(token);

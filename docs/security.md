@@ -26,6 +26,20 @@
 - New accounts receive a six-digit email OTP. Only an HMAC-SHA256 digest is
   stored; codes expire after 10 minutes, lock after five failures and can be
   resent no more than once per minute. No session is issued before verification.
+- Accounts can enroll RFC 6238-compatible TOTP MFA only after confirming the
+  current password and an initial authenticator code. A successful password
+  login creates a hashed, single-use, five-minute MFA challenge; it does not
+  create a browser session until the second factor succeeds.
+- TOTP secrets are encrypted with AES-256-GCM and authenticated context before
+  storage. Production requires a stable, base64-encoded 32-byte
+  `MFA_ENCRYPTION_KEY` supplied by the deployment secret manager. Recovery codes
+  are shown only at issuance, HMAC-hashed independently, consumed atomically and
+  cannot be recovered from PostgreSQL.
+- Replacing recovery codes or disabling MFA requires the current password plus
+  an active authenticator/recovery code. Enrollment, replacement and disabling
+  revoke other sessions and append audit events to every organization where the
+  user is a member. Numeric TOTP login codes cannot be replayed for the same time
+  step.
 - Development email uses the ignored local outbox. Registration may return the
   freshly generated code only when the host is explicitly Development, the file
   sender is active and no fixed test code is configured; the UI labels this as a
@@ -69,9 +83,9 @@
 
 ## Operational requirements
 
-Production must provide HTTPS, non-default database/demo passwords, a random
-`API_KEY_HASH_KEY`, an explicit web origin, configured email delivery, and
-secret injection outside the image.
+Production must provide HTTPS, non-default database/demo passwords, random
+`API_KEY_HASH_KEY` and `MFA_ENCRYPTION_KEY` values, an explicit web origin,
+configured email delivery, and secret injection outside the image.
 The committed low-entropy `DEMO_SDK_KEY` is an explicitly local, replaceable test
 credential and is never suitable for deployment. Disable demo seeding outside
 local environments. Database and Redis ports should not be publicly exposed.
@@ -93,9 +107,11 @@ traffic abuse by itself. The upstream evaluation limiter still applies. Producti
 should add an edge limiter/WAF and inject `SWITCHYARD_SDK_KEY` from a secret
 manager rather than a plain container environment.
 
-Residual controls are stated as roadmap rather than implemented: MFA/SSO, KMS-backed
-secret management, PostgreSQL RLS, external penetration testing and digest-pinned
-GitHub Actions. These require deployment identity/infrastructure decisions and are
+Residual controls are stated as roadmap rather than implemented: enterprise
+OIDC/SSO, phishing-resistant WebAuthn/passkeys, KMS-backed secret management,
+PostgreSQL RLS, external penetration testing and digest-pinned GitHub Actions.
+TOTP MFA is implemented, but it is not described as phishing-resistant. The
+remaining controls require deployment identity/infrastructure decisions and are
 not described as completed product controls.
 
 ## Commercial security boundary

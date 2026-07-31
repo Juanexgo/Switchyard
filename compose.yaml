@@ -64,6 +64,7 @@ services:
       DEMO_PASSWORD: ${DEMO_PASSWORD:-demo-switchyard-2026}
       DEMO_SDK_KEY: ${DEMO_SDK_KEY:-sy_sdk_demo00000001_local-development-demo-key-change-me}
       API_KEY_HASH_KEY: ${API_KEY_HASH_KEY:-local-development-api-key-pepper-change-me}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
       SECURITY_ASSESSMENT_DEMO_URL: http://demo-store:3001
       ASPNETCORE_URLS: http://+:8080
     ports: ["8080:8080"]

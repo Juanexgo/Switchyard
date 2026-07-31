@@ -669,13 +669,35 @@ not become one opaque change.
 
 ### Slice C — Identity and database defense in depth
 
-- [ ] phishing-resistant MFA recovery and enrollment flows are implemented and
-  tested without weakening existing email verification;
-- [ ] one enterprise OIDC/SSO provider is selected and tenant/domain binding,
+#### 29C-1 — Account MFA
+
+- [x] TOTP enrollment requires recent password confirmation and the initial
+  authenticator code before activation;
+- [x] authenticator secrets are encrypted at rest with a deployment-provided
+  key and are never returned after the pending enrollment expires;
+- [x] password login creates a short-lived, rate-limited MFA challenge instead
+  of a session when MFA is active;
+- [x] recovery codes are displayed once, hashed independently at rest and
+  consumed atomically;
+- [x] disabling MFA or regenerating recovery codes requires password plus an
+  active second factor, revokes other sessions and writes tenant audit events;
+- [x] backend, frontend and cross-browser tests cover enrollment, login,
+  recovery and failure behavior.
+
+#### 29C-2 — Enterprise OIDC/SSO
+
+- [ ] one enterprise OIDC provider is selected and tenant/domain binding,
   account linking, role mapping and break-glass behavior are tested;
-- [ ] PostgreSQL RLS policies cover every tenant-owned table, the runtime database
-  role cannot bypass them, and cross-tenant integration tests exercise both the
-  application filters and database policies.
+- [ ] authorization code plus PKCE, state, nonce, issuer/audience validation and
+  key rotation are exercised without accepting identity data from the browser.
+
+#### 29C-3 — PostgreSQL RLS
+
+- [ ] RLS policies cover every tenant-owned table, the runtime database role
+  cannot bypass them, and cross-tenant integration tests exercise both the
+  application filters and database policies;
+- [ ] tenant context is transaction-scoped, fails closed when absent and has a
+  separate migration/worker strategy for privileged maintenance.
 
 ### Slice D — External assurance, hosted inference and repository intelligence
 

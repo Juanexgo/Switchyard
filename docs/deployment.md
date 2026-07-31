@@ -29,8 +29,12 @@ docker compose exec api sh -lc 'ls -1t /data/mail | head'
 Copy `.env.example` to `.env`. Values in the example are development-only. Key
 settings are `DATABASE_URL`, `REDIS_URL`, `WEB_ORIGINS`, `MAIL_OUTBOX_PATH`,
 `MIGRATE_ON_START`, `SEED_DEMO_DATA`, `DEMO_PASSWORD`, and
-`API_KEY_HASH_KEY`. The last value must be a randomly generated secret in any
+`API_KEY_HASH_KEY`. That value must be a randomly generated secret in any
 non-local environment and remain stable while stored SDK keys are active.
+`MFA_ENCRYPTION_KEY` must contain base64 for exactly 32 random bytes, remain
+stable while MFA is enabled and be injected through the production secret
+manager. Losing it makes enrolled authenticator secrets intentionally
+undecryptable; rotation therefore requires a versioned re-enrollment procedure.
 `SWITCHYARD_API_INTERNAL_URL` is server-only and tells Next.js where to proxy
 `/api`; `NEXT_PUBLIC_API_URL` should remain empty for the recommended same-origin
 deployment. An explicit public API origin remains available only for split-origin

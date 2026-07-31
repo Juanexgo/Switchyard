@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { AppShell } from "../../../../components/AppShell";
-import { api, CurrentUser, SessionSummary } from "../../../../components/api";
+import { api, CurrentUser, MfaEnrollment, MfaStatus, SessionSummary } from "../../../../components/api";
 import { ConfirmDialog, ConfirmRequest, ProductToast } from "../../../../components/ProductUi";
 
 function sessionName(userAgent: string) {
@@ -19,6 +19,9 @@ export default function SecuritySettingsPage() {
   const router = useRouter();
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
+  const [mfa, setMfa] = useState<MfaStatus | null>(null);
+  const [mfaEnrollment, setMfaEnrollment] = useState<MfaEnrollment | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [busy, setBusy] = useState(false);
@@ -26,9 +29,11 @@ export default function SecuritySettingsPage() {
   const load = useCallback(() => Promise.all([
     api<CurrentUser>("/api/auth/me"),
     api<SessionSummary[]>("/api/auth/sessions"),
-  ]).then(([nextUser, nextSessions]) => {
+    api<MfaStatus>("/api/auth/mfa"),
+  ]).then(([nextUser, nextSessions, nextMfa]) => {
     setUser(nextUser);
     setSessions(nextSessions);
+    setMfa(nextMfa);
     setError("");
   }).catch((reason: Error) => setError(reason.message)), []);
   useEffect(() => { void load(); }, [load]);
@@ -84,12 +89,102 @@ export default function SecuritySettingsPage() {
     }
   }
 
+  async function beginMfa(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setBusy(true); setError(""); setSuccess(""); setRecoveryCodes([]);
+    try {
+      const enrollment = await api<MfaEnrollment>("/api/auth/mfa/enrollment", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword: data.get("currentPassword") }),
+      });
+      setMfaEnrollment(enrollment);
+      form.reset();
+      setSuccess("Authenticator enrollment started. Confirm the current code before it expires.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to start MFA enrollment.");
+    } finally { setBusy(false); }
+  }
+
+  async function confirmMfa(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setBusy(true); setError(""); setSuccess("");
+    try {
+      const result = await api<{ recoveryCodes: string[]; notice: string }>("/api/auth/mfa/enrollment/confirm", {
+        method: "POST",
+        body: JSON.stringify({ code: data.get("code") }),
+      });
+      setRecoveryCodes(result.recoveryCodes);
+      setMfaEnrollment(null);
+      form.reset();
+      setSuccess(result.notice);
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to confirm MFA.");
+    } finally { setBusy(false); }
+  }
+
+  async function manageMfa(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const action = String((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ?? "");
+    setBusy(true); setError(""); setSuccess("");
+    try {
+      const body = JSON.stringify({ currentPassword: data.get("currentPassword"), code: data.get("code") });
+      if (action === "regenerate") {
+        const result = await api<{ recoveryCodes: string[]; notice: string }>("/api/auth/mfa/recovery-codes", { method: "POST", body });
+        setRecoveryCodes(result.recoveryCodes);
+        setSuccess(result.notice);
+      } else {
+        await api("/api/auth/mfa", { method: "DELETE", body });
+        setRecoveryCodes([]);
+        setSuccess("Multi-factor authentication disabled. Other sessions were revoked.");
+      }
+      form.reset();
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to update MFA.");
+    } finally { setBusy(false); }
+  }
+
   return <AppShell organizationId={organizationId}>
     <header className="page-header">
       <div><div className="eyebrow">Account protection</div><h1>Security settings</h1><p className="muted">Control credentials and every browser currently signed in as {user?.email ?? "this account"}.</p></div>
-      <span className="security-score"><strong>4/4</strong><span>core controls active</span></span>
+      <span className="security-score"><strong>{mfa?.enabled ? "5/5" : "4/5"}</strong><span>{mfa?.enabled ? "MFA active" : "core controls active"}</span></span>
     </header>
     {error && <p className="notice error" role="alert">{error}</p>}
+    <section className="section mfa-settings" aria-labelledby="mfa-heading">
+      <div className="section-heading"><div><h2 id="mfa-heading">Authenticator MFA</h2><p className="muted">Require a time-based authenticator or one unused recovery code after every successful password check.</p></div><span className={`status ${mfa?.enabled ? "" : "warning"}`}>{mfa?.enabled ? "enabled" : "available"}</span></div>
+      {!mfa?.enabled && !mfaEnrollment && <form className="stack security-form" onSubmit={beginMfa}>
+        <label>Current password<input type="password" name="currentPassword" autoComplete="current-password" required /></label>
+        <button className="button" disabled={busy}>{busy ? "Preparing…" : "Set up authenticator"}</button>
+      </form>}
+      {!mfa?.enabled && mfaEnrollment && <div className="mfa-enrollment">
+        <div className="mfa-secret"><span>Manual setup key</span><code>{mfaEnrollment.secret}</code><small>Use this key in 1Password, Bitwarden, Google Authenticator, Microsoft Authenticator or another TOTP application.</small></div>
+        <details><summary>Authenticator provisioning URI</summary><code>{mfaEnrollment.provisioningUri}</code></details>
+        <form className="stack security-form" onSubmit={confirmMfa}>
+          <label>Current six-digit code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required /></label>
+          <button className="button" disabled={busy}>{busy ? "Verifying…" : "Verify and enable MFA"}</button>
+        </form>
+      </div>}
+      {mfa?.enabled && <div className="mfa-enabled">
+        <p><strong>Second factor enforced</strong><span className="muted">Enabled {mfa.mfaEnabledAt ? new Date(mfa.mfaEnabledAt).toLocaleDateString() : "for this account"} · {mfa.recoveryCodesRemaining} recovery codes remaining</span></p>
+        <form className="stack security-form" onSubmit={manageMfa}>
+          <label>Current password<input type="password" name="currentPassword" autoComplete="current-password" required /></label>
+          <label>Authenticator or recovery code<input name="code" autoComplete="one-time-code" minLength={6} maxLength={11} required /></label>
+          <div className="button-row"><button className="button secondary" name="action" value="regenerate" disabled={busy}>Replace recovery codes</button><button className="button danger" name="action" value="disable" disabled={busy}>Disable MFA</button></div>
+        </form>
+      </div>}
+      {recoveryCodes.length > 0 && <aside className="recovery-codes" aria-live="polite">
+        <div><strong>Save these recovery codes now</strong><small>Each code works once. They are not stored in recoverable form and will not be displayed again.</small></div>
+        <ul>{recoveryCodes.map(code => <li key={code}><code>{code}</code></li>)}</ul>
+        <button className="button secondary" type="button" onClick={() => void navigator.clipboard.writeText(recoveryCodes.join("\n"))}>Copy codes</button>
+      </aside>}
+    </section>
     <div className="settings-grid">
       <section className="section">
         <div className="section-heading"><div><h2>Change password</h2><p className="muted">Confirm your current credential before rotating it.</p></div><span className="status">protected</span></div>
@@ -115,6 +210,7 @@ export default function SecuritySettingsPage() {
       <article><span>02</span><strong>CSRF protection</strong><small>Fixed-time double-submit validation</small></article>
       <article><span>03</span><strong>Tenant authorization</strong><small>Backend membership and role checks</small></article>
       <article><span>04</span><strong>Secret hygiene</strong><small>Hashed sessions and environment keys</small></article>
+      <article><span>05</span><strong>Authenticator MFA</strong><small>{mfa?.enabled ? "TOTP enforced with one-use recovery codes" : "Available for account enrollment"}</small></article>
     </section>
     <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     <ProductToast message={success} onClose={() => setSuccess("")} />

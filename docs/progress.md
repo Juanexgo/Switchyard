@@ -545,6 +545,35 @@ to their own `localhost:8080`.
   cannot revoke themselves. A replacement Stripe key is required before the
   configured test billing credential can be removed without breaking checkout.
 
+## Phase 29C-1 account MFA — verified locally
+
+- Account security now supports TOTP enrollment after password
+  reauthentication. The pending secret expires after 10 minutes and activation
+  requires the current authenticator code; setup does not silently enable an
+  unverified factor.
+- Authenticator secrets use AES-256-GCM with authenticated context before
+  PostgreSQL storage. Production startup requires `MFA_ENCRYPTION_KEY` to decode
+  to exactly 32 bytes; Development/Testing derive an isolated local key only so
+  a clean clone remains demonstrable.
+- A valid password for an MFA-enabled account returns a hashed, single-use
+  five-minute challenge and no session cookie. TOTP login rejects time-step
+  replay. Recovery codes are displayed only on issuance, HMAC-hashed at rest and
+  atomically consumed once.
+- Replacing recovery codes and disabling MFA require password plus a second
+  factor, revoke other sessions and emit audit events for each organization
+  membership. The settings UI exposes enrollment, manual authenticator setup,
+  one-time recovery-code export, replacement and disable operations.
+- Migration `20260731015210_AccountMfa` is applied to the local Compose
+  PostgreSQL database and the API reports healthy. The .NET suite passes 40/40;
+  workspace lint, strict typecheck, tests, production builds, dependency audit,
+  formatting and Compose validation pass. Playwright passes 14/14 in Chromium
+  and Firefox, including the full email OTP → workspace → TOTP enrollment →
+  recovery-code login journey.
+- This phase deliberately does not call TOTP phishing-resistant. Enterprise
+  OIDC/SSO, WebAuthn/passkeys and PostgreSQL RLS remain separate controls so
+  their issuer, tenant-binding and database-role boundaries can be tested
+  independently.
+
 ## Remaining limitations, not incomplete phases
 
 - The public repository and GitHub-hosted CI now exist and the clean-clone gate

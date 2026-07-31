@@ -16,7 +16,7 @@ async function signInWithRecovery(body: string) {
   let lastFailure: unknown;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      await api("/api/auth/login", {
+      return await api<{ requiresMfa?: boolean; challengeToken?: string; expiresAt?: string }>("/api/auth/login", {
         method: "POST",
         body,
         signal: AbortSignal.timeout(20_000),
@@ -48,7 +48,7 @@ async function productDestination(selectedPlan: "pro" | "business" | null) {
 function LoginExperience() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [mode, setMode] = useState<"login" | "register" | "verify" | "forgot" | "reset">(
+  const [mode, setMode] = useState<"login" | "register" | "verify" | "mfa" | "forgot" | "reset">(
     searchParams.get("mode") === "register" ? "register" : "login");
   const requestedPlan = searchParams.get("plan");
   const [selectedPlan] = useState<"pro" | "business" | null>(
@@ -61,6 +61,7 @@ function LoginExperience() {
   const [pendingEmail, setPendingEmail] = useState("");
   const [developmentCode, setDevelopmentCode] = useState("");
   const [otpValue, setOtpValue] = useState("");
+  const [mfaChallenge, setMfaChallenge] = useState("");
   const ready = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const planIntent = selectedPlan === "pro"
     ? { name: "Pro", price: "US$49", detail: "AI-assisted targeting and guided adoption" }
@@ -91,9 +92,27 @@ function LoginExperience() {
         router.push(await productDestination(selectedPlan));
         return;
       }
+      if (mode === "mfa") {
+        await api("/api/auth/mfa/verify", {
+          method: "POST",
+          body: JSON.stringify({ challengeToken: mfaChallenge, code: data.get("code") }),
+        });
+        setMessage("Second factor verified. Opening your workspace.");
+        router.push(await productDestination(selectedPlan));
+        return;
+      }
       if (mode === "register" && data.get("password") !== data.get("confirmPassword")) throw new Error("Password confirmation does not match.");
       const body = JSON.stringify({ email: data.get("email"), password: data.get("password"), displayName: data.get("displayName") });
-      if (mode === "login") await signInWithRecovery(body);
+      if (mode === "login") {
+        const result = await signInWithRecovery(body);
+        if (result?.requiresMfa && result.challengeToken) {
+          setMfaChallenge(result.challengeToken);
+          setOtpValue("");
+          setMode("mfa");
+          setMessage("Password accepted. Complete the second factor to create a session.");
+          return;
+        }
+      }
       else {
         const result = await api<{ email: string; verificationRequired: boolean; delivery: "email" | "local-preview"; developmentCode?: string }>("/api/auth/register", { method: "POST", body });
         setPendingEmail(result.email);
@@ -130,8 +149,8 @@ function LoginExperience() {
     finally { setBusy(false); }
   }
 
-  const title = mode === "login" ? "Sign in" : mode === "register" ? "Create your account" : mode === "verify" ? "Verify your email" : mode === "forgot" ? "Recover access" : "Set a new password";
-  const action = mode === "login" ? "Sign in" : mode === "register" ? "Create secure account" : mode === "verify" ? "Verify and continue" : mode === "forgot" ? "Send reset message" : "Reset password";
+  const title = mode === "login" ? "Sign in" : mode === "register" ? "Create your account" : mode === "verify" ? "Verify your email" : mode === "mfa" ? "Verify it’s you" : mode === "forgot" ? "Recover access" : "Set a new password";
+  const action = mode === "login" ? "Sign in" : mode === "register" ? "Create secure account" : mode === "verify" ? "Verify and continue" : mode === "mfa" ? "Complete secure sign in" : mode === "forgot" ? "Send reset message" : "Reset password";
   const passwordScore = [passwordValue.length >= 12, /[a-z]/.test(passwordValue) && /[A-Z]/.test(passwordValue), /\d/.test(passwordValue), /[^a-zA-Z0-9]/.test(passwordValue)].filter(Boolean).length;
 
   function changeMode(nextMode: typeof mode) {
@@ -141,6 +160,7 @@ function LoginExperience() {
     setPasswordValue("");
     setDevelopmentCode("");
     setOtpValue("");
+    setMfaChallenge("");
     setShowPassword(false);
   }
 
@@ -157,11 +177,12 @@ function LoginExperience() {
     {planIntent && mode !== "forgot" && mode !== "reset" && <div className="auth-plan-intent" aria-label="Selected subscription">
       <span>{planIntent.name}</span><strong>{planIntent.price} <small>/ organization / month</small></strong><i>{planIntent.detail} · hosted checkout after workspace setup</i>
     </div>}
-    <p className="muted">{mode === "forgot" ? "Enter the email attached to your workspace." : mode === "reset" ? "Use the one-time token from the local mail provider." : mode === "verify" ? `Enter the one-time code sent to ${pendingEmail}. The code is hashed at rest and expires after 10 minutes.` : "Manage feature delivery with explicit ownership and an immutable audit trail."}</p>
+    <p className="muted">{mode === "forgot" ? "Enter the email attached to your workspace." : mode === "reset" ? "Use the one-time token from the local mail provider." : mode === "verify" ? `Enter the one-time code sent to ${pendingEmail}. The code is hashed at rest and expires after 10 minutes.` : mode === "mfa" ? "Enter the current code from your authenticator, or one unused recovery code. No browser session exists until this succeeds." : "Manage feature delivery with explicit ownership and an immutable audit trail."}</p>
     <form className="stack" onSubmit={submit}>
       {mode === "register" && <label>Display name<input name="displayName" autoComplete="name" required maxLength={120} /></label>}
-      {mode !== "reset" && mode !== "verify" && <label>Email<input name="email" type="email" autoComplete="email" required /></label>}
+      {mode !== "reset" && mode !== "verify" && mode !== "mfa" && <label>Email<input name="email" type="email" autoComplete="email" required /></label>}
       {mode === "verify" && <label className="otp-field"><span>Six-digit code</span><div className={`otp-entry ${otpValue.length === 6 ? "complete" : ""}`}><input className="otp-native-input" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required autoFocus aria-describedby="otp-help otp-progress" value={otpValue} onChange={event => setOtpValue(event.target.value.replace(/\D/g, "").slice(0, 6))} /><div className="otp-cells" aria-hidden="true">{Array.from({ length: 6 }, (_, index) => <span key={index} data-filled={index < otpValue.length} data-current={index === otpValue.length && otpValue.length < 6}>{otpValue[index] || "·"}</span>)}</div><i className="otp-complete-mark" aria-hidden="true">✓</i></div><small id="otp-help">Five attempts · ten-minute expiry · one-minute resend cooldown</small><span className="sr-only" id="otp-progress" aria-live="polite">{otpValue.length === 6 ? "Code complete." : `${otpValue.length} of 6 digits entered.`}</span></label>}
+      {mode === "mfa" && <label className="otp-field"><span>Authenticator or recovery code</span><div className="password-field mfa-code-field"><input name="code" inputMode="text" autoComplete="one-time-code" minLength={6} maxLength={11} required autoFocus placeholder="123456 or XXXXX-XXXXX" /></div><small>Five attempts · five-minute challenge · recovery codes work once</small></label>}
       {mode === "verify" && developmentCode && <aside className="development-otp" aria-label="Local development email preview">
         <div><small>LOCAL EMAIL PREVIEW</small><strong>{developmentCode}</strong></div>
         <button type="button" onClick={() => setOtpValue(developmentCode)}>Use this code <span aria-hidden="true">→</span></button>
@@ -175,7 +196,8 @@ function LoginExperience() {
       <button className="button auth-submit" disabled={busy || !ready}>{busy ? <><i className="button-spinner" aria-hidden="true"/>Securing your request…</> : <>{action}<span aria-hidden="true">→</span></>}</button>
       {mode === "login" && <div className="auth-links"><button className="link-button" type="button" onClick={() => changeMode("register")}>Create an account</button><button className="link-button" type="button" onClick={() => changeMode("forgot")}>Forgot password?</button></div>}
       {mode === "verify" && <div className="auth-links"><button className="link-button" type="button" disabled={busy} onClick={() => void resendCode()}>Send another code</button><button className="link-button" type="button" onClick={() => changeMode("login")}>Use another account</button></div>}
-      {mode !== "login" && mode !== "verify" && <button className="button secondary" type="button" onClick={() => changeMode("login")}>Back to sign in</button>}
+      {mode === "mfa" && <div className="auth-links"><button className="link-button" type="button" onClick={() => changeMode("login")}>Cancel and use another account</button></div>}
+      {mode !== "login" && mode !== "verify" && mode !== "mfa" && <button className="button secondary" type="button" onClick={() => changeMode("login")}>Back to sign in</button>}
     </form>
     <div className="auth-assurance"><span><i aria-hidden="true"/>Protected sessions</span><span>CSRF defense</span><span>Tenant isolation</span></div>
   </section></main>;

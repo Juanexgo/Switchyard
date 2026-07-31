@@ -10,6 +10,8 @@ export class ApiError extends Error {
 export type Organization = { id: string; name: string; slug: string; role: string };
 export type CurrentUser = { id: string; displayName: string; email: string };
 export type SessionSummary = { id: string; userAgent: string; createdAt: string; lastSeenAt: string; expiresAt: string; current: boolean };
+export type MfaStatus = { enabled: boolean; mfaEnabledAt?: string; recoveryCodesRemaining: number };
+export type MfaEnrollment = { secret: string; provisioningUri: string; expiresAt: string };
 export type Member = { id: string; displayName: string; email: string; role: "owner" | "admin" | "developer" | "viewer" };
 export type Invitation = { id: string; email: string; role: "admin" | "developer" | "viewer"; expiresAt: string; createdAt: string; expired: boolean };
 export type Environment = { id: string; name: string; key: string; status: string; sortOrder: number };

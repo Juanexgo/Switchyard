@@ -20,6 +20,9 @@ public sealed class User
     public DateTimeOffset? LockoutEnd { get; set; }
     public DateTimeOffset? LastLoginAt { get; set; }
     public DateTimeOffset? EmailVerifiedAt { get; set; }
+    public string? MfaSecretCiphertext { get; set; }
+    public DateTimeOffset? MfaEnabledAt { get; set; }
+    public long? MfaLastAcceptedStep { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public List<Membership> Memberships { get; set; } = [];
 }
@@ -94,6 +97,38 @@ public sealed class EmailVerificationChallenge
     public int FailedAttempts { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset LastSentAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? UsedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class MfaEnrollment
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public required string SecretCiphertext { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class MfaLoginChallenge
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public required string TokenHash { get; set; }
+    public int FailedAttempts { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? UsedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class MfaRecoveryCode
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public required string CodeHash { get; set; }
     public DateTimeOffset? UsedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
@@ -360,6 +395,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<Invitation> Invitations => Set<Invitation>();
     public DbSet<PasswordReset> PasswordResets => Set<PasswordReset>();
     public DbSet<EmailVerificationChallenge> EmailVerificationChallenges => Set<EmailVerificationChallenge>();
+    public DbSet<MfaEnrollment> MfaEnrollments => Set<MfaEnrollment>();
+    public DbSet<MfaLoginChallenge> MfaLoginChallenges => Set<MfaLoginChallenge>();
+    public DbSet<MfaRecoveryCode> MfaRecoveryCodes => Set<MfaRecoveryCode>();
     public DbSet<OrganizationSubscription> OrganizationSubscriptions => Set<OrganizationSubscription>();
     public DbSet<BillingWebhookEvent> BillingWebhookEvents => Set<BillingWebhookEvent>();
     public DbSet<GitHubInstallation> GitHubInstallations => Set<GitHubInstallation>();
@@ -387,6 +425,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.NormalizedEmail).HasMaxLength(320);
             entity.Property(x => x.DisplayName).HasMaxLength(120);
             entity.Property(x => x.PasswordHash).HasMaxLength(1024);
+            entity.Property(x => x.MfaSecretCiphertext).HasMaxLength(2048);
         });
         modelBuilder.Entity<Organization>(entity =>
         {
@@ -428,6 +467,26 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             entity.HasIndex(x => new { x.UserId, x.CreatedAt });
             entity.HasIndex(x => x.ExpiresAt);
+            entity.Property(x => x.CodeHash).HasMaxLength(64);
+            entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<MfaEnrollment>(entity =>
+        {
+            entity.HasIndex(x => x.UserId).IsUnique();
+            entity.HasIndex(x => x.ExpiresAt);
+            entity.Property(x => x.SecretCiphertext).HasMaxLength(2048);
+            entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<MfaLoginChallenge>(entity =>
+        {
+            entity.HasIndex(x => x.TokenHash).IsUnique();
+            entity.HasIndex(x => new { x.UserId, x.ExpiresAt });
+            entity.Property(x => x.TokenHash).HasMaxLength(64);
+            entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<MfaRecoveryCode>(entity =>
+        {
+            entity.HasIndex(x => new { x.UserId, x.CodeHash }).IsUnique();
             entity.Property(x => x.CodeHash).HasMaxLength(64);
             entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });

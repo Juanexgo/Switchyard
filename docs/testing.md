@@ -112,6 +112,14 @@ session revocation, tenant isolation, RBAC denial, default environments, all fou
 flag value types, API-key one-time disclosure/hash/rotation, immutable versions,
 rollback and audit creation. Test reset uses only the dedicated test database.
 
+Phase 29C-1 expands the PostgreSQL-backed suite to 40 tests. MFA coverage proves
+password reauthentication for enrollment, encrypted-secret storage, TOTP
+activation, password-only login denial, session issuance only after a second
+factor, atomic one-use recovery codes, replacement, disable, other-session
+revocation and tenant audit events. Chromium and Firefox also exercise the
+complete email verification → workspace → authenticator enrollment → sign-out →
+MFA recovery login journey.
+
 Phase 3 expanded the suite to 15 tests. Evaluation coverage includes hash golden
 vectors, deterministic distribution over 10,000 identities, AND/OR conditions,
 domain/country/plan/custom/semver/date operators, SDK-key isolation, response

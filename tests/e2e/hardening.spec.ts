@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const email = process.env.SWITCHYARD_DEMO_EMAIL ?? "demo@example.test";
@@ -13,6 +14,30 @@ function localSetting(name: string, fallback: string) {
   }
 }
 const password = localSetting("DEMO_PASSWORD", "demo-switchyard-2026");
+
+function totp(base32Secret: string) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let buffer = 0;
+  let bitsLeft = 0;
+  const bytes: number[] = [];
+  for (const character of base32Secret) {
+    buffer = (buffer << 5) | alphabet.indexOf(character);
+    bitsLeft += 5;
+    if (bitsLeft < 8) continue;
+    bytes.push((buffer >> (bitsLeft - 8)) & 0xff);
+    bitsLeft -= 8;
+    buffer &= (1 << bitsLeft) - 1;
+  }
+  const counter = Buffer.alloc(8);
+  counter.writeBigInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const digest = createHmac("sha1", Buffer.from(bytes)).update(counter).digest();
+  const offset = digest[digest.length - 1]! & 0x0f;
+  const value = ((digest[offset]! & 0x7f) << 24)
+    | (digest[offset + 1]! << 16)
+    | (digest[offset + 2]! << 8)
+    | digest[offset + 3]!;
+  return String(value % 1_000_000).padStart(6, "0");
+}
 
 async function expectNoSeriousAccessibilityViolations(page: Page) {
   const result = await new AxeBuilder({ page }).analyze();
@@ -105,6 +130,30 @@ test("new account requires the emailed OTP before a session is issued", async ({
   await page.getByRole("button", { name: /Create workspace/ }).click();
   await expect(page.getByRole("heading", { name: "AI starts with a real feature flag." })).toBeVisible();
   await expect(page.getByText("AI proposes rules; you review and publish a deterministic version.")).toBeVisible();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { name: "Authenticator MFA" })).toBeVisible();
+  const mfaSettings = page.locator(".mfa-settings");
+  await mfaSettings.getByLabel("Current password").fill("Premium-Account-2026!");
+  await mfaSettings.getByRole("button", { name: "Set up authenticator" }).click();
+  const setupKey = (await mfaSettings.locator(".mfa-secret code").textContent())?.trim() ?? "";
+  expect(setupKey).toMatch(/^[A-Z2-7]{32}$/);
+  await mfaSettings.getByLabel("Current six-digit code").fill(totp(setupKey));
+  await mfaSettings.getByRole("button", { name: "Verify and enable MFA" }).click();
+  await expect(mfaSettings.getByText("Second factor enforced")).toBeVisible();
+  const recoveryCode = (await mfaSettings.locator(".recovery-codes li code").first().textContent())?.trim() ?? "";
+  expect(recoveryCode).toMatch(/^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+  await page.getByRole("button", { name: /Open account menu for Premium Operator Updated/ }).click();
+  await page.getByRole("menuitem", { name: /Sign out/ }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill("Premium-Account-2026!");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Verify it’s you" })).toBeVisible();
+  await page.getByLabel("Authenticator or recovery code").fill(recoveryCode);
+  await page.getByRole("button", { name: "Complete secure sign in" }).click();
+  await expect(page.getByText("Control plane healthy")).toBeVisible({ timeout: 25_000 });
+  await page.getByRole("link", { name: "Projects" }).click();
+  await expect(page.getByRole("heading", { name: "AI starts with a real feature flag." })).toBeVisible();
   const projectForm = page.locator("#create-project");
   await projectForm.getByLabel("Name").fill("Demo Store");
   await projectForm.getByLabel("Project key").fill("demo-store");
