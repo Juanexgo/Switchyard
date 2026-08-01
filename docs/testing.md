@@ -120,6 +120,15 @@ revocation and tenant audit events. Chromium and Firefox also exercise the
 complete email verification → workspace → authenticator enrollment → sign-out →
 MFA recovery login journey.
 
+Phase 29C-2 expands the PostgreSQL-backed suite to 41 tests. Its in-process OIDC
+provider publishes real discovery metadata and rotating RSA JWKS, signs ID
+tokens, and records the token exchange. The integration path proves PKCE S256,
+hashed one-use state, encrypted client-secret/verifier storage, issuer/audience/
+nonce/signature validation, key rotation refresh, domain denial, verified-email
+account linking, just-in-time membership creation, role-claim synchronization,
+password-disabled SSO-only accounts and required-SSO tenant enforcement with an
+MFA-protected owner break-glass path.
+
 Phase 3 expanded the suite to 15 tests. Evaluation coverage includes hash golden
 vectors, deterministic distribution over 10,000 identities, AND/OR conditions,
 domain/country/plan/custom/semver/date operators, SDK-key isolation, response

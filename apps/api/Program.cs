@@ -47,6 +47,8 @@ public partial class Program
         builder.Services.Configure<KestrelServerOptions>(options => options.Limits.MaxRequestBodySize = 1_048_576);
         builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
         builder.Services.AddSingleton<MfaSecurity>();
+        builder.Services.AddSingleton<OidcSecurity>();
+        builder.Services.AddSingleton<OidcProtocol>();
         builder.Services.AddSingleton<FileEmailSender>();
         builder.Services.AddSingleton<ResendEmailSender>();
         builder.Services.AddSingleton<ILocalEmailSender>(services =>
@@ -80,6 +82,11 @@ public partial class Program
             client.BaseAddress = new Uri("https://api.resend.com/");
             client.Timeout = TimeSpan.FromSeconds(10);
         });
+        builder.Services.AddHttpClient("oidc", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(12);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Switchyard-OIDC/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         builder.Services.AddHttpClient<IGitHubAppClient, GitHubAppClient>(client =>
         {
             client.Timeout = TimeSpan.FromSeconds(20);
@@ -107,7 +114,7 @@ public partial class Program
         builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
             .WithOrigins((builder.Configuration["WEB_ORIGINS"] ?? builder.Configuration["WEB_ORIGIN"] ?? "http://localhost:3000").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .WithHeaders("Content-Type", "Authorization", "X-CSRF-Token", "X-Switchyard-Key", "traceparent", "tracestate", "baggage")
-            .WithMethods("GET", "POST", "PATCH", "DELETE", "OPTIONS").AllowCredentials()));
+            .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS").AllowCredentials()));
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -281,6 +288,20 @@ public partial class Program
         {
             throw new InvalidOperationException("MFA_ENCRYPTION_KEY must be a base64-encoded 32-byte key outside development.");
         }
+        var oidcEncryptionKey = configuration["OIDC_ENCRYPTION_KEY"];
+        try
+        {
+            if (string.IsNullOrWhiteSpace(oidcEncryptionKey) || Convert.FromBase64String(oidcEncryptionKey).Length != 32)
+                throw new InvalidOperationException("OIDC_ENCRYPTION_KEY must be a base64-encoded 32-byte key outside development.");
+        }
+        catch (FormatException)
+        {
+            throw new InvalidOperationException("OIDC_ENCRYPTION_KEY must be a base64-encoded 32-byte key outside development.");
+        }
+        if (!string.IsNullOrWhiteSpace(configuration["OIDC_CALLBACK_URL"])
+            && (!Uri.TryCreate(configuration["OIDC_CALLBACK_URL"], UriKind.Absolute, out var oidcCallback)
+                || oidcCallback.Scheme != Uri.UriSchemeHttps))
+            throw new InvalidOperationException("OIDC_CALLBACK_URL must use HTTPS outside development.");
     }
 
     private static void MapEndpoints(WebApplication app)
@@ -308,6 +329,7 @@ public partial class Program
         app.MapPost("/api/auth/password/forgot", ForgotPassword).RequireRateLimiting("auth");
         app.MapPost("/api/auth/password/reset", ResetPassword).RequireRateLimiting("auth");
         MfaEndpoints.Map(app);
+        EnterpriseOidcEndpoints.Map(app);
 
         app.MapGet("/api/organizations", ListOrganizations);
         app.MapPost("/api/organizations", CreateOrganization);
@@ -411,7 +433,7 @@ public partial class Program
             ? hasher.VerifyHashedPassword(DummyUser, DummyPasswordHash, password)
             : hasher.VerifyHashedPassword(user, user.PasswordHash, password);
         var now = DateTimeOffset.UtcNow;
-        if (user is null || verification == PasswordVerificationResult.Failed || user.LockoutEnd > now)
+        if (user is null || user.PasswordLoginDisabled || verification == PasswordVerificationResult.Failed || user.LockoutEnd > now)
         {
             if (user is not null && (user.LockoutEnd is null || user.LockoutEnd <= now))
             {
@@ -717,7 +739,12 @@ public partial class Program
         return Results.NoContent();
     }
 
-    internal static async Task IssueSession(HttpContext context, AppDbContext db, Guid userId)
+    internal static async Task IssueSession(
+        HttpContext context,
+        AppDbContext db,
+        Guid userId,
+        string authenticationMethod = "password",
+        Guid? oidcProviderId = null)
     {
         var token = NewToken(32); var lifetime = TimeSpan.FromDays(14);
         var now = DateTimeOffset.UtcNow;
@@ -736,6 +763,8 @@ public partial class Program
             TokenHash = Hash(token),
             UserAgent = CleanUserAgent(context.Request.Headers.UserAgent.ToString()),
             IpAddressHash = HashClientAddress(context),
+            AuthenticationMethod = authenticationMethod,
+            OidcProviderId = oidcProviderId,
             CreatedAt = now,
             LastSeenAt = now,
             ExpiresAt = now.Add(lifetime)
@@ -765,8 +794,11 @@ public partial class Program
 
     internal static async Task<Membership?> MembershipFor(HttpContext context, AppDbContext db, Guid organizationId)
     {
-        var user = await CurrentUser(context, db); if (user is null) return null;
-        return await db.Memberships.AsNoTracking().Include(x => x.Organization).SingleOrDefaultAsync(x => x.OrganizationId == organizationId && x.UserId == user.Id && x.Organization.Status == RecordStatus.Active);
+        var session = await CurrentSession(context, db); if (session is null) return null;
+        var membership = await db.Memberships.AsNoTracking().Include(x => x.Organization).Include(x => x.User)
+            .SingleOrDefaultAsync(x => x.OrganizationId == organizationId && x.UserId == session.UserId && x.Organization.Status == RecordStatus.Active);
+        if (membership is null) return null;
+        return await EnterpriseOidcEndpoints.SessionCanAccessOrganization(db, session, membership) ? membership : null;
     }
 
     private static CookieOptions CookieOptions(HttpContext context, bool httpOnly, TimeSpan lifetime) => new()
@@ -802,7 +834,7 @@ public partial class Program
             return "The password must not contain the email address.";
         return null;
     }
-    private static string NewToken(int bytes) => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(bytes));
+    internal static string NewToken(int bytes) => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(bytes));
 
     private static async Task SeedDemoData(AppDbContext db, IPasswordHasher<User> hasher, IConfiguration configuration)
     {
@@ -879,7 +911,7 @@ public partial class Program
         await db.SaveChangesAsync();
     }
 
-    private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    internal static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     private static string HashVerificationCode(string normalizedEmail, string code, IConfiguration configuration)
     {
         var key = configuration["API_KEY_HASH_KEY"] ?? throw new InvalidOperationException("API_KEY_HASH_KEY is required for verification codes.");
@@ -926,7 +958,7 @@ public partial class Program
             payload["developmentCode"] = verification.DevelopmentCode;
         return payload;
     }
-    private static string? NormalizeEmail(string? email) => string.IsNullOrWhiteSpace(email) || !email.Contains('@') || email.Length > 320 ? null : email.Trim().ToUpperInvariant();
+    internal static string? NormalizeEmail(string? email) => string.IsNullOrWhiteSpace(email) || !email.Contains('@') || email.Length > 320 ? null : email.Trim().ToUpperInvariant();
     private static bool TryRole(string? value, out MembershipRole role) => Enum.TryParse(value, true, out role);
     internal static IResult Validation(string detail) => Results.Problem(statusCode: 400, title: "Validation failed.", detail: detail);
     internal static IResult Unauthorized() => Results.Problem(statusCode: 401, title: "Authentication required.");

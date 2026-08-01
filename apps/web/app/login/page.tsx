@@ -62,6 +62,7 @@ function LoginExperience() {
   const [developmentCode, setDevelopmentCode] = useState("");
   const [otpValue, setOtpValue] = useState("");
   const [mfaChallenge, setMfaChallenge] = useState("");
+  const [ssoOrganization, setSsoOrganization] = useState("");
   const ready = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const planIntent = selectedPlan === "pro"
     ? { name: "Pro", price: "US$49", detail: "AI-assisted targeting and guided adoption" }
@@ -149,6 +150,22 @@ function LoginExperience() {
     finally { setBusy(false); }
   }
 
+  async function startSso(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const result = await api<{ authorizationUrl: string; providerName: string }>("/api/auth/oidc/start", {
+        method: "POST",
+        body: JSON.stringify({ organizationSlug: ssoOrganization }),
+      });
+      setMessage(`Redirecting securely to ${result.providerName}…`);
+      window.location.assign(result.authorizationUrl);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Enterprise sign-in is unavailable.");
+      setBusy(false);
+    }
+  }
+
   const title = mode === "login" ? "Sign in" : mode === "register" ? "Create your account" : mode === "verify" ? "Verify your email" : mode === "mfa" ? "Verify it’s you" : mode === "forgot" ? "Recover access" : "Set a new password";
   const action = mode === "login" ? "Sign in" : mode === "register" ? "Create secure account" : mode === "verify" ? "Verify and continue" : mode === "mfa" ? "Complete secure sign in" : mode === "forgot" ? "Send reset message" : "Reset password";
   const passwordScore = [passwordValue.length >= 12, /[a-z]/.test(passwordValue) && /[A-Z]/.test(passwordValue), /\d/.test(passwordValue), /[^a-zA-Z0-9]/.test(passwordValue)].filter(Boolean).length;
@@ -199,6 +216,14 @@ function LoginExperience() {
       {mode === "mfa" && <div className="auth-links"><button className="link-button" type="button" onClick={() => changeMode("login")}>Cancel and use another account</button></div>}
       {mode !== "login" && mode !== "verify" && mode !== "mfa" && <button className="button secondary" type="button" onClick={() => changeMode("login")}>Back to sign in</button>}
     </form>
+    {mode === "login" && <div className="enterprise-login">
+      <div className="auth-divider"><span>or use company identity</span></div>
+      <form onSubmit={startSso}>
+        <label>Organization key<input value={ssoOrganization} onChange={event => setSsoOrganization(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} placeholder="acme-engineering" autoComplete="organization" required maxLength={80}/></label>
+        <button className="button secondary" disabled={busy}>Continue with SSO <span aria-hidden="true">↗</span></button>
+      </form>
+      <small>Authorization Code + PKCE · signed identity tokens · organization-bound access</small>
+    </div>}
     <div className="auth-assurance"><span><i aria-hidden="true"/>Protected sessions</span><span>CSRF defense</span><span>Tenant isolation</span></div>
   </section></main>;
 }

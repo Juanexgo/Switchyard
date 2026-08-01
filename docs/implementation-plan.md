@@ -686,9 +686,9 @@ not become one opaque change.
 
 #### 29C-2 — Enterprise OIDC/SSO
 
-- [ ] one enterprise OIDC provider is selected and tenant/domain binding,
+- [x] one enterprise OIDC provider is selected and tenant/domain binding,
   account linking, role mapping and break-glass behavior are tested;
-- [ ] authorization code plus PKCE, state, nonce, issuer/audience validation and
+- [x] authorization code plus PKCE, state, nonce, issuer/audience validation and
   key rotation are exercised without accepting identity data from the browser.
 
 #### 29C-3 — PostgreSQL RLS

@@ -23,6 +23,7 @@ public sealed class User
     public string? MfaSecretCiphertext { get; set; }
     public DateTimeOffset? MfaEnabledAt { get; set; }
     public long? MfaLastAcceptedStep { get; set; }
+    public bool PasswordLoginDisabled { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public List<Membership> Memberships { get; set; } = [];
 }
@@ -55,6 +56,8 @@ public sealed class UserSession
     public required string TokenHash { get; set; }
     public string UserAgent { get; set; } = "Unknown client";
     public string IpAddressHash { get; set; } = "";
+    public string AuthenticationMethod { get; set; } = "password";
+    public Guid? OidcProviderId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset LastSeenAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset ExpiresAt { get; set; }
@@ -131,6 +134,58 @@ public sealed class MfaRecoveryCode
     public required string CodeHash { get; set; }
     public DateTimeOffset? UsedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class EnterpriseOidcProvider
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OrganizationId { get; set; }
+    public Organization Organization { get; set; } = null!;
+    public required string DisplayName { get; set; }
+    public required string Issuer { get; set; }
+    public required string ClientId { get; set; }
+    public required string ClientSecretCiphertext { get; set; }
+    public string TokenEndpointAuthMethod { get; set; } = "client_secret_basic";
+    public required string AllowedDomainsJson { get; set; }
+    public string AccessMode { get; set; } = "optional";
+    public bool AutoProvision { get; set; }
+    public MembershipRole DefaultRole { get; set; } = MembershipRole.Viewer;
+    public string RoleClaim { get; set; } = "groups";
+    public string AdminClaimValuesJson { get; set; } = "[]";
+    public string DeveloperClaimValuesJson { get; set; } = "[]";
+    public string BreakGlassEmailsJson { get; set; } = "[]";
+    public bool Enabled { get; set; } = true;
+    public Guid CreatedByUserId { get; set; }
+    public User CreatedByUser { get; set; } = null!;
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class OidcLoginState
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OidcProviderId { get; set; }
+    public EnterpriseOidcProvider OidcProvider { get; set; } = null!;
+    public required string StateHash { get; set; }
+    public required string NonceHash { get; set; }
+    public required string CodeVerifierCiphertext { get; set; }
+    public required string RedirectUri { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? UsedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class OidcIdentity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OidcProviderId { get; set; }
+    public EnterpriseOidcProvider OidcProvider { get; set; } = null!;
+    public required string Subject { get; set; }
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public required string Email { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset LastLoginAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
 public sealed class OrganizationSubscription
@@ -398,6 +453,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<MfaEnrollment> MfaEnrollments => Set<MfaEnrollment>();
     public DbSet<MfaLoginChallenge> MfaLoginChallenges => Set<MfaLoginChallenge>();
     public DbSet<MfaRecoveryCode> MfaRecoveryCodes => Set<MfaRecoveryCode>();
+    public DbSet<EnterpriseOidcProvider> EnterpriseOidcProviders => Set<EnterpriseOidcProvider>();
+    public DbSet<OidcLoginState> OidcLoginStates => Set<OidcLoginState>();
+    public DbSet<OidcIdentity> OidcIdentities => Set<OidcIdentity>();
     public DbSet<OrganizationSubscription> OrganizationSubscriptions => Set<OrganizationSubscription>();
     public DbSet<BillingWebhookEvent> BillingWebhookEvents => Set<BillingWebhookEvent>();
     public DbSet<GitHubInstallation> GitHubInstallations => Set<GitHubInstallation>();
@@ -448,6 +506,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(x => x.TokenHash).HasMaxLength(64);
             entity.Property(x => x.UserAgent).HasMaxLength(256);
             entity.Property(x => x.IpAddressHash).HasMaxLength(64);
+            entity.Property(x => x.AuthenticationMethod).HasMaxLength(20);
         });
         modelBuilder.Entity<Invitation>(entity =>
         {
@@ -488,6 +547,44 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             entity.HasIndex(x => new { x.UserId, x.CodeHash }).IsUnique();
             entity.Property(x => x.CodeHash).HasMaxLength(64);
+            entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<EnterpriseOidcProvider>(entity =>
+        {
+            entity.HasIndex(x => x.OrganizationId).IsUnique();
+            entity.HasIndex(x => x.Issuer);
+            entity.Property(x => x.DisplayName).HasMaxLength(80);
+            entity.Property(x => x.Issuer).HasMaxLength(500);
+            entity.Property(x => x.ClientId).HasMaxLength(300);
+            entity.Property(x => x.ClientSecretCiphertext).HasMaxLength(2048);
+            entity.Property(x => x.TokenEndpointAuthMethod).HasMaxLength(40);
+            entity.Property(x => x.AllowedDomainsJson).HasMaxLength(2000);
+            entity.Property(x => x.AccessMode).HasMaxLength(20);
+            entity.Property(x => x.DefaultRole).HasConversion<string>().HasMaxLength(20);
+            entity.Property(x => x.RoleClaim).HasMaxLength(100);
+            entity.Property(x => x.AdminClaimValuesJson).HasMaxLength(4000);
+            entity.Property(x => x.DeveloperClaimValuesJson).HasMaxLength(4000);
+            entity.Property(x => x.BreakGlassEmailsJson).HasMaxLength(4000);
+            entity.HasOne(x => x.Organization).WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.CreatedByUser).WithMany().HasForeignKey(x => x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<OidcLoginState>(entity =>
+        {
+            entity.HasIndex(x => x.StateHash).IsUnique();
+            entity.HasIndex(x => new { x.OidcProviderId, x.ExpiresAt });
+            entity.Property(x => x.StateHash).HasMaxLength(64);
+            entity.Property(x => x.NonceHash).HasMaxLength(64);
+            entity.Property(x => x.CodeVerifierCiphertext).HasMaxLength(2048);
+            entity.Property(x => x.RedirectUri).HasMaxLength(1000);
+            entity.HasOne(x => x.OidcProvider).WithMany().HasForeignKey(x => x.OidcProviderId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<OidcIdentity>(entity =>
+        {
+            entity.HasIndex(x => new { x.OidcProviderId, x.Subject }).IsUnique();
+            entity.HasIndex(x => new { x.OidcProviderId, x.UserId }).IsUnique();
+            entity.Property(x => x.Subject).HasMaxLength(500);
+            entity.Property(x => x.Email).HasMaxLength(320);
+            entity.HasOne(x => x.OidcProvider).WithMany().HasForeignKey(x => x.OidcProviderId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<OrganizationSubscription>(entity =>

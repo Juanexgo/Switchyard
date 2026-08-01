@@ -574,6 +574,35 @@ to their own `localhost:8080`.
   their issuer, tenant-binding and database-role boundaries can be tested
   independently.
 
+## Phase 29C-2 enterprise OIDC/SSO — verified locally
+
+- An organization owner can configure one generic OIDC provider from Settings.
+  Switchyard verifies discovery before persistence and never returns the client
+  secret after submission; AES-256-GCM protects both that secret and pending
+  PKCE verifiers with purpose-separated authenticated contexts.
+- Login uses Authorization Code plus PKCE S256, random hashed state and nonce,
+  a five-minute expiry and atomic state consumption. The API exchanges the code
+  server-side and accepts identity only after signature, issuer, audience,
+  lifetime, nonce, verified-email and allowed-domain checks.
+- Discovery/JWKS are cached for 15 minutes. A signing-key miss forces one safe
+  refresh, and the integration suite exercises a real RSA key rotation rather
+  than bypassing token validation.
+- Verified identities link by provider subject and email. Optional JIT creates
+  password-disabled accounts and memberships; explicit claim values map admin
+  or developer, the configured viewer/developer fallback applies otherwise,
+  and OIDC can never grant or demote owner.
+- Required mode is enforced at the backend membership boundary. It rejects
+  password sessions for that tenant while preserving a listed owner only when
+  that owner has TOTP MFA. OIDC sessions are provider-bound and foreign resource
+  identifiers keep the existing non-disclosing 404 response.
+- Migration `20260801012501_EnterpriseOidcSso` is reproducible. The .NET suite
+  passes 41/41, including encrypted storage, PKCE, state replay, forbidden
+  domains, key rotation, role synchronization and required-policy isolation.
+  The dashboard exposes the provider policy and the login page exposes the
+  organization-key SSO entry point. Playwright passes 14/14 in Chromium and
+  Firefox, including the existing OTP/MFA journey and the new enterprise-login
+  and provider-policy surfaces with Axe accessibility checks.
+
 ## Remaining limitations, not incomplete phases
 
 - The public repository and GitHub-hosted CI now exist and the clean-clone gate
@@ -586,7 +615,7 @@ to their own `localhost:8080`.
   requests metadata permission only.
 - Production still requires an operator-provided orchestrator, TLS, private networking,
   secret manager, alert routing and isolated backup retention.
-- PostgreSQL RLS, SSO/MFA, upstream OpenFeature catalog endorsement, edge snapshots,
+- PostgreSQL RLS, WebAuthn/passkeys, SAML/SCIM, upstream OpenFeature catalog endorsement, edge snapshots,
   SDK languages beyond Node/React/Python and an external penetration test are
   roadmap/operational items rather than current claims.
 - Generally available Managed Cloud operations, automated BYOC provisioning and a staffed

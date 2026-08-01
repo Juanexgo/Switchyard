@@ -63,6 +63,10 @@ targeting copilot defaults to local Ollama and needs no hosted inference key.
 - an authenticated Community/Pro/Business picker before workspace selection,
   with URL-preserved intent and an explicit continue-without-payment option;
 - password recovery and OTP delivery through a local outbox or real Resend provider;
+- authenticator MFA with encrypted TOTP secrets, one-use recovery codes, and
+  session issuance only after the second factor;
+- organization-bound enterprise OIDC with PKCE, signed-token validation, domain
+  policy, JIT provisioning, role mapping and MFA-protected owner break-glass;
 - organization creation/listing and membership roles;
 - invitations, acceptance, role changes, and last-owner protection in the API;
 - tenant-qualified resource access returning not-found for foreign resources;
@@ -169,6 +173,7 @@ load threshold, and an exercised backup/restore. Local results are recorded in
 - [Testing](docs/testing.md)
 - [Flag evaluation](docs/flag-evaluation.md)
 - [AI targeting copilot](docs/ai-targeting.md)
+- [Enterprise OIDC / SSO](docs/enterprise-sso.md)
 - [GitHub repository integration](docs/github-integration.md)
 - [Node, React and Python SDKs](docs/sdk.md)
 - [Rollouts](docs/rollouts.md)
@@ -200,7 +205,8 @@ load threshold, and an exercised backup/restore. Local results are recorded in
 - Tenant isolation is enforced and tested in application queries, but PostgreSQL RLS
   is not yet a second enforcement layer.
 - Local email defaults to the file outbox; production startup requires the
-  configured Resend provider. Authentication still has no SSO or authenticator-app MFA.
+  configured Resend provider. SSO currently supports one generic OIDC provider
+  per organization; SAML, SCIM and phishing-resistant passkeys remain pending.
 - The committed production configuration is a contract/runbook, not a managed-cloud
   deployment; operators still own TLS, private networking, secrets and alert routing.
 - Hosted subscription checkout is implemented, but generally available managed
@@ -208,7 +214,7 @@ load threshold, and an exercised backup/restore. Local results are recorded in
 
 ## Roadmap
 
-Next candidates are PostgreSQL RLS, enterprise identity/MFA, signed edge snapshots,
+Next candidates are PostgreSQL RLS, WebAuthn/passkeys, signed edge snapshots,
 distributed rate limiting, additional language SDKs, OFREP, partitioned analytics,
 action digest pinning and a reference Kubernetes deployment. These are not
 advertised as implemented in v0.1.0.

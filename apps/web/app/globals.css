@@ -1242,3 +1242,34 @@ td a { color: inherit; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   .github-empty-orbit::after, .github-callback-animation i, .github-callback-progress i { animation: none; }
 }
+
+/* Phase 29C-2: organization-bound enterprise identity. */
+.enterprise-login { display: grid; gap: .85rem; margin-top: 1.2rem; }
+.auth-divider { display: flex; align-items: center; gap: .7rem; color: var(--muted); font: .58rem ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; }
+.auth-divider::before, .auth-divider::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+.enterprise-login form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; align-items: end; }
+.enterprise-login form label { min-width: 0; }
+.enterprise-login form .button { min-height: 2.8rem; white-space: nowrap; }
+.enterprise-login > small { color: var(--muted); font-size: .58rem; text-align: center; }
+.enterprise-sso { overflow: hidden; position: relative; margin-bottom: 1rem; }
+.enterprise-sso::before { content: ""; position: absolute; width: 15rem; height: 15rem; top: -12rem; right: -8rem; border: 1px solid color-mix(in srgb, var(--action) 14%, var(--border)); border-radius: 50%; box-shadow: 0 0 0 2.5rem color-mix(in srgb, var(--action) 2%, transparent), 0 0 0 5rem color-mix(in srgb, var(--action) 2%, transparent); pointer-events: none; }
+.sso-configuration { display: grid; gap: 1rem; }
+.sso-assurance { display: grid; grid-template-columns: repeat(4, 1fr); overflow: hidden; border: 1px solid var(--border); border-radius: .65rem; background: var(--surface-low); }
+.sso-assurance span { display: flex; align-items: center; gap: .55rem; padding: .7rem .8rem; border-right: 1px solid var(--border); color: var(--muted); font-size: .6rem; }
+.sso-assurance span:last-child { border-right: 0; }
+.sso-assurance strong { color: var(--action); font: .58rem ui-monospace, monospace; }
+.sso-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+.sso-check { display: flex !important; flex-direction: row !important; align-items: flex-start; gap: .7rem !important; padding: .85rem; border: 1px solid var(--border); border-radius: .6rem; background: var(--surface-low); }
+.sso-check input { width: auto; margin-top: .2rem; }
+.sso-check span { display: grid; gap: .2rem; }
+.sso-check small { color: var(--muted); font-size: .62rem; line-height: 1.5; }
+.sso-callback { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .75rem; padding: .75rem .85rem; border: 1px solid var(--border); border-radius: .55rem; background: color-mix(in srgb, var(--action) 3%, var(--surface)); }
+.sso-callback span { color: var(--muted); font-size: .6rem; }
+.sso-callback code { overflow: auto; color: var(--text); font-size: .65rem; }
+@media (max-width: 760px) {
+  .enterprise-login form, .sso-form-grid { grid-template-columns: 1fr; }
+  .sso-assurance { grid-template-columns: 1fr 1fr; }
+  .sso-assurance span:nth-child(2) { border-right: 0; }
+  .sso-assurance span:nth-child(-n + 2) { border-bottom: 1px solid var(--border); }
+  .sso-callback { grid-template-columns: 1fr; }
+}

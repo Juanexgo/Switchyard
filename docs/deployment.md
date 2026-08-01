@@ -35,6 +35,12 @@ non-local environment and remain stable while stored SDK keys are active.
 stable while MFA is enabled and be injected through the production secret
 manager. Losing it makes enrolled authenticator secrets intentionally
 undecryptable; rotation therefore requires a versioned re-enrollment procedure.
+`OIDC_ENCRYPTION_KEY` is a separate base64-encoded 32-byte value that protects
+enterprise client secrets and pending PKCE verifiers. Keep it stable and in the
+secret manager; losing it requires replacing each provider client secret.
+`OIDC_CALLBACK_URL` must be the exact public HTTPS callback registered with the
+identity provider. Local same-origin Compose uses
+`http://localhost:3000/api/auth/oidc/callback`.
 `SWITCHYARD_API_INTERNAL_URL` is server-only and tells Next.js where to proxy
 `/api`; `NEXT_PUBLIC_API_URL` should remain empty for the recommended same-origin
 deployment. An explicit public API origin remains available only for split-origin
@@ -101,6 +107,13 @@ tunnel. Inject `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`,
 `GITHUB_CLIENT_SECRET`, `GITHUB_PRIVATE_KEY_BASE64`,
 `GITHUB_WEBHOOK_SECRET` and `GITHUB_CALLBACK_URL` only on the API service. See
 `docs/github-integration.md` for the permission and event allowlist.
+
+Enterprise SSO is configured per organization from **Settings → Enterprise OIDC
+/ SSO**. Switchyard verifies discovery before saving. Register the displayed
+callback URL, enable Authorization Code, allow the `openid email profile` scopes
+and choose `client_secret_basic` unless the provider explicitly requires
+`client_secret_post`. Required mode is intentionally unavailable until the
+break-glass owner has authenticator MFA. See `docs/enterprise-sso.md`.
 
 The API and worker must share `REDIS_URL`. The worker is horizontally safe:
 PostgreSQL row locks prevent duplicate simultaneous transitions, while rollout

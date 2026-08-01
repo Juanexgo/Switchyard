@@ -12,6 +12,7 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.22.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.17.0" />
     <PackageReference Include="OpenTelemetry.Exporter.Prometheus.AspNetCore" Version="1.17.0-beta.1" />
@@ -36,6 +37,7 @@
     <Compile Include="AiTargetingEndpoints.cs" />
     <Compile Include="GitHubIntegrationEndpoints.cs" />
     <Compile Include="MfaSecurity.cs" />
+    <Compile Include="EnterpriseOidcEndpoints.cs" />
     <Compile Include="Migrations/20260717083950_InitialFoundation.cs" />
     <Compile Include="Migrations/20260717083950_InitialFoundation.Designer.cs" />
     <Compile Include="Migrations/20260720205749_FeatureManagement.cs" />
@@ -52,6 +54,8 @@
     <Compile Include="Migrations/20260730043647_GitHubRepositoryIntegration.Designer.cs" />
     <Compile Include="Migrations/20260731015210_AccountMfa.cs" />
     <Compile Include="Migrations/20260731015210_AccountMfa.Designer.cs" />
+    <Compile Include="Migrations/20260801012501_EnterpriseOidcSso.cs" />
+    <Compile Include="Migrations/20260801012501_EnterpriseOidcSso.Designer.cs" />
     <Compile Include="Migrations/AppDbContextModelSnapshot.cs" />
   </ItemGroup>
 </Project>

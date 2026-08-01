@@ -195,6 +195,8 @@ test("seeded management journey is keyboard reachable and accessible", async ({ 
 
   await page.goto("/login");
   await expectNoSeriousAccessibilityViolations(page);
+  await expect(page.getByRole("button", { name: /Continue with SSO/ })).toBeVisible();
+  await expect(page.getByLabel("Organization key")).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Switchyard" })).toBeFocused();
   await page.keyboard.press("Tab");
@@ -301,6 +303,9 @@ test("overview and security settings expose real account controls with reduced m
   await expect(page.getByText("Control plane healthy")).toBeVisible();
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { name: "Security settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Enterprise OIDC / SSO" })).toBeVisible();
+  await expect(page.getByText("PKCE S256", { exact: false })).toBeVisible();
+  await expect(page.getByText("http://localhost:3000/api/auth/oidc/callback")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Active sessions" })).toBeVisible();
   await expect(page.getByText("Current", { exact: true })).toBeVisible();
   const billingLink = page.getByRole("link", { name: "Billing" });
@@ -346,16 +351,19 @@ test("overview and security settings expose real account controls with reduced m
   await page.goto(`${billingPath}?source=signup&plan=pro`);
   await expect(page.getByLabel("Subscription checkout progress")).toContainText("Pro checkout");
   const openingCheckout = page.getByRole("button", { name: /Opening secure checkout/ });
-  if (await openingCheckout.count()) {
+  const unavailableCheckout = page.getByText(/Hosted payment will open automatically after this plan's Stripe credentials are configured/);
+  await expect(openingCheckout.or(unavailableCheckout).first()).toBeVisible();
+  const hasHostedCheckout = await openingCheckout.isVisible();
+  if (hasHostedCheckout) {
     await expect(openingCheckout).toBeDisabled();
   } else {
-    await expect(page.getByText(/Hosted payment will open automatically after this plan's Stripe credentials are configured/)).toBeVisible();
+    await expect(unavailableCheckout).toBeVisible();
     await expect(page.getByRole("button", { name: "Subscribe to Pro" })).toBeDisabled();
   }
   const animationDuration = await page.locator(".page-header").evaluate(element => getComputedStyle(element).animationDuration);
   expect(Number.parseFloat(animationDuration)).toBeLessThanOrEqual(0.001);
   await expectNoSeriousAccessibilityViolations(page);
-  if (await openingCheckout.count()) {
+  if (hasHostedCheckout) {
     releaseCheckout();
     await expect(page).toHaveURL(/checkout=cancelled/);
     await expect(page.getByRole("status")).toContainText("Checkout cancelled");

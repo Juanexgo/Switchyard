@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { AppShell } from "../../../../components/AppShell";
-import { api, CurrentUser, MfaEnrollment, MfaStatus, SessionSummary } from "../../../../components/api";
+import { api, CurrentUser, EnterpriseOidcProvider, EnterpriseOidcStatus, MfaEnrollment, MfaStatus, Organization, SessionSummary } from "../../../../components/api";
 import { ConfirmDialog, ConfirmRequest, ProductToast } from "../../../../components/ProductUi";
 
 function sessionName(userAgent: string) {
@@ -20,6 +20,9 @@ export default function SecuritySettingsPage() {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [mfa, setMfa] = useState<MfaStatus | null>(null);
+  const [organization, setOrganization] = useState<Organization | null>(null);
+  const [oidc, setOidc] = useState<EnterpriseOidcProvider | null>(null);
+  const [oidcCallbackUrl, setOidcCallbackUrl] = useState("http://localhost:3000/api/auth/oidc/callback");
   const [mfaEnrollment, setMfaEnrollment] = useState<MfaEnrollment | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -30,12 +33,17 @@ export default function SecuritySettingsPage() {
     api<CurrentUser>("/api/auth/me"),
     api<SessionSummary[]>("/api/auth/sessions"),
     api<MfaStatus>("/api/auth/mfa"),
-  ]).then(([nextUser, nextSessions, nextMfa]) => {
+    api<Organization>(`/api/organizations/${organizationId}`),
+    api<EnterpriseOidcStatus>(`/api/organizations/${organizationId}/sso`),
+  ]).then(([nextUser, nextSessions, nextMfa, nextOrganization, nextOidc]) => {
     setUser(nextUser);
     setSessions(nextSessions);
     setMfa(nextMfa);
+    setOrganization(nextOrganization);
+    setOidc(nextOidc.configured ? nextOidc : null);
+    setOidcCallbackUrl(nextOidc.callbackUrl);
     setError("");
-  }).catch((reason: Error) => setError(reason.message)), []);
+  }).catch((reason: Error) => setError(reason.message)), [organizationId]);
   useEffect(() => { void load(); }, [load]);
 
   async function changePassword(event: FormEvent<HTMLFormElement>) {
@@ -151,12 +159,75 @@ export default function SecuritySettingsPage() {
     } finally { setBusy(false); }
   }
 
+  async function saveOidc(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const list = (name: string) => String(data.get(name) ?? "").split(",").map(value => value.trim()).filter(Boolean);
+    setBusy(true); setError(""); setSuccess("");
+    try {
+      const next = await api<EnterpriseOidcProvider>(`/api/organizations/${organizationId}/sso`, {
+        method: "PUT",
+        body: JSON.stringify({
+          displayName: data.get("displayName"), issuer: data.get("issuer"), clientId: data.get("clientId"), clientSecret: data.get("clientSecret"),
+          tokenEndpointAuthMethod: data.get("tokenEndpointAuthMethod"), allowedDomains: list("allowedDomains"), accessMode: data.get("accessMode"),
+          autoProvision: data.get("autoProvision") === "on", defaultRole: data.get("defaultRole"), roleClaim: data.get("roleClaim"),
+          adminClaimValues: list("adminClaimValues"), developerClaimValues: list("developerClaimValues"), breakGlassEmails: list("breakGlassEmails"),
+        }),
+      });
+      setOidc(next);
+      setOidcCallbackUrl(next.callbackUrl);
+      form.querySelector<HTMLInputElement>('input[name="clientSecret"]')!.value = "";
+      setSuccess("Enterprise OIDC policy verified and saved.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to save enterprise SSO.");
+    } finally { setBusy(false); }
+  }
+
+  function disableOidc() {
+    setConfirm({
+      title: "Disable enterprise SSO?",
+      description: "New OIDC sign-ins will stop and required-SSO enforcement will be removed. Existing sessions remain individually revocable.",
+      confirmLabel: "Disable SSO",
+      tone: "danger",
+      run: async () => {
+        await api(`/api/organizations/${organizationId}/sso`, { method: "DELETE" });
+        setOidc(null);
+        setSuccess("Enterprise SSO disabled.");
+      },
+    });
+  }
+
   return <AppShell organizationId={organizationId}>
     <header className="page-header">
       <div><div className="eyebrow">Account protection</div><h1>Security settings</h1><p className="muted">Control credentials and every browser currently signed in as {user?.email ?? "this account"}.</p></div>
       <span className="security-score"><strong>{mfa?.enabled ? "5/5" : "4/5"}</strong><span>{mfa?.enabled ? "MFA active" : "core controls active"}</span></span>
     </header>
     {error && <p className="notice error" role="alert">{error}</p>}
+    <section className="section enterprise-sso" aria-labelledby="sso-heading">
+      <div className="section-heading"><div><div className="eyebrow">Organization identity</div><h2 id="sso-heading">Enterprise OIDC / SSO</h2><p className="muted">Bind {organization?.name ?? "this organization"} to one verified identity provider with PKCE, signed tokens and explicit access policy.</p></div><span className={`status ${oidc?.enabled ? "" : "neutral"}`}>{oidc?.enabled ? oidc.accessMode : "not configured"}</span></div>
+      {organization?.role !== "owner" ? <p className="muted">Only an organization owner can change identity-provider credentials and enforcement.</p> : <form className="sso-configuration" key={oidc?.updatedAt ?? "new"} onSubmit={saveOidc}>
+        <div className="sso-assurance"><span><strong>01</strong>Discovery verified</span><span><strong>02</strong>PKCE S256</span><span><strong>03</strong>Issuer + audience + nonce</span><span><strong>04</strong>JWKS rotation</span></div>
+        <div className="sso-form-grid">
+          <label>Provider name<input name="displayName" defaultValue={oidc?.displayName ?? "Company identity"} required maxLength={80}/></label>
+          <label>Issuer URL<input name="issuer" type="url" defaultValue={oidc?.issuer ?? ""} placeholder="https://login.example.com/tenant/v2.0" required/></label>
+          <label>Client ID<input name="clientId" defaultValue={oidc?.clientId ?? ""} autoComplete="off" required maxLength={300}/></label>
+          <label>Client secret<input name="clientSecret" type="password" autoComplete="new-password" required={!oidc?.clientSecretConfigured} placeholder={oidc?.clientSecretConfigured ? "Stored encrypted · leave blank to retain" : "Required once"}/></label>
+          <label>Token authentication<select name="tokenEndpointAuthMethod" defaultValue={oidc?.tokenEndpointAuthMethod ?? "client_secret_basic"}><option value="client_secret_basic">client_secret_basic</option><option value="client_secret_post">client_secret_post</option></select></label>
+          <label>Allowed domains<input name="allowedDomains" defaultValue={oidc?.allowedDomains.join(", ") ?? user?.email.split("@")[1] ?? ""} placeholder="company.com, subsidiary.com" required/></label>
+          <label>Access policy<select name="accessMode" defaultValue={oidc?.accessMode ?? "optional"}><option value="optional">Optional alongside password</option><option value="required">Required for organization</option></select></label>
+          <label>Default provisioned role<select name="defaultRole" defaultValue={oidc?.defaultRole ?? "viewer"}><option value="viewer">Viewer</option><option value="developer">Developer</option></select></label>
+          <label>Role claim<input name="roleClaim" defaultValue={oidc?.roleClaim ?? "groups"} placeholder="groups" required/></label>
+          <label>Admin claim values<input name="adminClaimValues" defaultValue={oidc?.adminClaimValues.join(", ") ?? "switchyard-admins"}/></label>
+          <label>Developer claim values<input name="developerClaimValues" defaultValue={oidc?.developerClaimValues.join(", ") ?? "switchyard-developers"}/></label>
+          <label>Break-glass owner emails<input name="breakGlassEmails" type="text" defaultValue={oidc?.breakGlassEmails.join(", ") ?? user?.email ?? ""} placeholder="owner@company.com" aria-describedby="break-glass-help"/></label>
+        </div>
+        <label className="sso-check"><input name="autoProvision" type="checkbox" defaultChecked={oidc?.autoProvision ?? false}/><span><strong>Just-in-time provisioning</strong><small>Create verified accounts and memberships only after a valid provider token.</small></span></label>
+        <div className="sso-callback"><span>Registered callback URL</span><code>{oidcCallbackUrl}</code></div>
+        <p className="field-help muted" id="break-glass-help">Required SSO needs MFA on the owner account and keeps only listed owners as password break-glass access. OIDC can never grant the owner role.</p>
+        <div className="button-row"><button className="button" disabled={busy}>{busy ? "Validating provider…" : oidc ? "Verify and update SSO" : "Verify and connect SSO"}</button>{oidc?.enabled && <button className="button danger" type="button" onClick={disableOidc}>Disable SSO</button>}</div>
+      </form>}
+    </section>
     <section className="section mfa-settings" aria-labelledby="mfa-heading">
       <div className="section-heading"><div><h2 id="mfa-heading">Authenticator MFA</h2><p className="muted">Require a time-based authenticator or one unused recovery code after every successful password check.</p></div><span className={`status ${mfa?.enabled ? "" : "warning"}`}>{mfa?.enabled ? "enabled" : "available"}</span></div>
       {!mfa?.enabled && !mfaEnrollment && <form className="stack security-form" onSubmit={beginMfa}>
@@ -211,6 +282,7 @@ export default function SecuritySettingsPage() {
       <article><span>03</span><strong>Tenant authorization</strong><small>Backend membership and role checks</small></article>
       <article><span>04</span><strong>Secret hygiene</strong><small>Hashed sessions and environment keys</small></article>
       <article><span>05</span><strong>Authenticator MFA</strong><small>{mfa?.enabled ? "TOTP enforced with one-use recovery codes" : "Available for account enrollment"}</small></article>
+      <article><span>06</span><strong>Enterprise SSO</strong><small>{oidc?.enabled ? `${oidc.displayName} · ${oidc.accessMode}` : "OIDC provider ready to configure"}</small></article>
     </section>
     <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     <ProductToast message={success} onClose={() => setSuccess("")} />

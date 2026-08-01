@@ -3,11 +3,14 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using Xunit;
 
 namespace Switchyard.Api.Tests;
@@ -15,6 +18,7 @@ namespace Switchyard.Api.Tests;
 public sealed class FoundationApiTests : IAsyncLifetime
 {
     private readonly WebApplicationFactory<Program> _factory;
+    private readonly FakeOidcProvider _oidc = new();
 
     public FoundationApiTests()
     {
@@ -25,9 +29,14 @@ public sealed class FoundationApiTests : IAsyncLifetime
             .UseSetting("MigrateOnStart", "true")
             .UseSetting("EMAIL_VERIFICATION_FIXED_CODE", "123456")
             .UseSetting("API_KEY_HASH_KEY", "integration-test-verification-pepper")
+            .UseSetting("AUTH_RATE_LIMIT_PER_MINUTE", "500")
             .UseSetting("STRIPE_WEBHOOK_SECRET", "test-webhook-secret")
             .UseSetting("AI_PROVIDER", "openai")
-            .UseSetting("MailOutboxPath", Path.Combine(Path.GetTempPath(), "switchyard-test-mail")));
+            .UseSetting("OIDC_CALLBACK_URL", "http://localhost/api/auth/oidc/callback")
+            .UseSetting("WEB_ORIGIN", "http://localhost")
+            .UseSetting("MailOutboxPath", Path.Combine(Path.GetTempPath(), "switchyard-test-mail"))
+            .ConfigureServices(services => services.AddHttpClient("oidc")
+                .ConfigurePrimaryHttpMessageHandler(() => new FakeOidcHandler(_oidc))));
     }
 
     public async Task InitializeAsync()
@@ -331,6 +340,134 @@ public sealed class FoundationApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Enterprise_oidc_uses_pkce_validates_tokens_rotates_keys_maps_roles_and_enforces_tenant_policy()
+    {
+        var owner = await Register("sso-owner@example.test", "SSO Owner");
+        var created = await owner.Post("/api/organizations", new { name = "Enterprise Tenant", slug = "enterprise-tenant" });
+        var organization = await created.Content.ReadFromJsonAsync<CreatedOrganization>();
+        Assert.NotNull(organization);
+        var legacy = await Register("legacy@example.test", "Legacy Developer");
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var legacyId = await db.Users.Where(item => item.NormalizedEmail == "LEGACY@EXAMPLE.TEST").Select(item => item.Id).SingleAsync();
+            db.Memberships.Add(new Membership { OrganizationId = organization.Id, UserId = legacyId, Role = MembershipRole.Developer });
+            await db.SaveChangesAsync();
+        }
+
+        object ProviderBody(string accessMode) => new
+        {
+            displayName = "Example Identity",
+            issuer = _oidc.Issuer,
+            clientId = _oidc.ClientId,
+            clientSecret = "provider-secret-value",
+            tokenEndpointAuthMethod = "client_secret_basic",
+            allowedDomains = new[] { "example.test" },
+            accessMode,
+            autoProvision = true,
+            defaultRole = "viewer",
+            roleClaim = "groups",
+            adminClaimValues = new[] { "switchyard-admins" },
+            developerClaimValues = new[] { "switchyard-developers" },
+            breakGlassEmails = new[] { "sso-owner@example.test" }
+        };
+
+        var configured = await owner.Put($"/api/organizations/{organization.Id}/sso", ProviderBody("optional"));
+        Assert.Equal(HttpStatusCode.OK, configured.StatusCode);
+        var configuredJson = await configured.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("provider-secret-value", configuredJson, StringComparison.Ordinal);
+        Assert.Contains("\"clientSecretConfigured\":true", configuredJson, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, (await legacy.Put($"/api/organizations/{organization.Id}/sso", ProviderBody("optional"))).StatusCode);
+        var outsider = await Register("sso-outsider@example.test", "SSO Outsider");
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.Get($"/api/organizations/{organization.Id}/sso")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.Put($"/api/organizations/{organization.Id}/sso", ProviderBody("optional"))).StatusCode);
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var stored = await scope.ServiceProvider.GetRequiredService<AppDbContext>().EnterpriseOidcProviders.SingleAsync();
+            Assert.StartsWith("v1.", stored.ClientSecretCiphertext, StringComparison.Ordinal);
+            Assert.DoesNotContain("provider-secret-value", stored.ClientSecretCiphertext, StringComparison.Ordinal);
+        }
+
+        var oidcBrowser = await BrowserSession.Create(_factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }));
+        var start = await oidcBrowser.Post("/api/auth/oidc/start", new { organizationSlug = "enterprise-tenant" });
+        Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+        var authorization = await start.Content.ReadFromJsonAsync<OidcAuthorizationResult>();
+        Assert.NotNull(authorization);
+        var query = QueryHelpers.ParseQuery(new Uri(authorization.AuthorizationUrl).Query);
+        Assert.Equal("code", query["response_type"]);
+        Assert.Equal("S256", query["code_challenge_method"]);
+        Assert.Equal(_oidc.ClientId, query["client_id"]);
+        Assert.False(string.IsNullOrWhiteSpace(query["nonce"]));
+        Assert.False(string.IsNullOrWhiteSpace(query["state"]));
+        _oidc.IssueCode("first-code", query["nonce"]!, "oidc-developer@example.test", "oidc-subject", ["switchyard-developers"]);
+        var callback = await oidcBrowser.Get($"/api/auth/oidc/callback?code=first-code&state={Uri.EscapeDataString(query["state"]!)}");
+        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+        Assert.Contains($"/organizations/{organization.Id}/overview?sso=success", callback.Headers.Location!.ToString(), StringComparison.Ordinal);
+        oidcBrowser.Capture(callback);
+        Assert.Equal(HttpStatusCode.OK, (await oidcBrowser.Get($"/api/organizations/{organization.Id}")).StatusCode);
+        Assert.False(string.IsNullOrWhiteSpace(_oidc.LastCodeVerifier));
+        Assert.Equal(query["code_challenge"], WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(_oidc.LastCodeVerifier!))));
+        Assert.StartsWith("Basic ", _oidc.LastAuthorization, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, (await oidcBrowser.Get($"/api/auth/oidc/callback?code=replay&state={Uri.EscapeDataString(query["state"]!)}")).StatusCode);
+
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var member = await db.Memberships.Include(item => item.User).SingleAsync(item => item.OrganizationId == organization.Id && item.User.NormalizedEmail == "OIDC-DEVELOPER@EXAMPLE.TEST");
+            Assert.Equal(MembershipRole.Developer, member.Role);
+            Assert.True(member.User.PasswordLoginDisabled);
+            Assert.Equal("oidc", await db.Sessions.Where(item => item.UserId == member.UserId).Select(item => item.AuthenticationMethod).SingleAsync());
+        }
+        var impossiblePassword = await BrowserSession.Create(_factory.CreateClient());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await impossiblePassword.Post("/api/auth/login", new { email = "oidc-developer@example.test", password = "correct-horse-battery" })).StatusCode);
+
+        _oidc.RotateSigningKey();
+        var rotatedStart = await oidcBrowser.Post("/api/auth/oidc/start", new { organizationSlug = "enterprise-tenant" });
+        var rotatedAuthorization = await rotatedStart.Content.ReadFromJsonAsync<OidcAuthorizationResult>();
+        Assert.NotNull(rotatedAuthorization);
+        var rotatedQuery = QueryHelpers.ParseQuery(new Uri(rotatedAuthorization.AuthorizationUrl).Query);
+        _oidc.IssueCode("rotated-code", rotatedQuery["nonce"]!, "oidc-developer@example.test", "oidc-subject", ["switchyard-admins"]);
+        var rotatedCallback = await oidcBrowser.Get($"/api/auth/oidc/callback?code=rotated-code&state={Uri.EscapeDataString(rotatedQuery["state"]!)}");
+        Assert.Equal(HttpStatusCode.Redirect, rotatedCallback.StatusCode);
+        Assert.True(_oidc.JwksRequests >= 2);
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var member = await db.Memberships.Include(item => item.User).SingleAsync(item => item.OrganizationId == organization.Id && item.User.NormalizedEmail == "OIDC-DEVELOPER@EXAMPLE.TEST");
+            Assert.Equal(MembershipRole.Admin, member.Role);
+        }
+
+        var badStart = await oidcBrowser.Post("/api/auth/oidc/start", new { organizationSlug = "enterprise-tenant" });
+        var badAuthorization = await badStart.Content.ReadFromJsonAsync<OidcAuthorizationResult>();
+        Assert.NotNull(badAuthorization);
+        var badQuery = QueryHelpers.ParseQuery(new Uri(badAuthorization.AuthorizationUrl).Query);
+        _oidc.IssueCode("bad-domain", badQuery["nonce"]!, "outsider@evil.test", "evil-subject", []);
+        var badCallback = await oidcBrowser.Get($"/api/auth/oidc/callback?code=bad-domain&state={Uri.EscapeDataString(badQuery["state"]!)}");
+        Assert.Equal(HttpStatusCode.Redirect, badCallback.StatusCode);
+        Assert.Contains("/login?sso=failed", badCallback.Headers.Location!.ToString(), StringComparison.Ordinal);
+
+        var withoutMfa = await owner.Put($"/api/organizations/{organization.Id}/sso", ProviderBody("required"));
+        Assert.Equal(HttpStatusCode.Conflict, withoutMfa.StatusCode);
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var ownerUser = await db.Users.SingleAsync(item => item.NormalizedEmail == "SSO-OWNER@EXAMPLE.TEST");
+            ownerUser.MfaEnabledAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(HttpStatusCode.OK, (await owner.Put($"/api/organizations/{organization.Id}/sso", ProviderBody("required"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.Get($"/api/organizations/{organization.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await legacy.Get($"/api/organizations/{organization.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await oidcBrowser.Get($"/api/organizations/{organization.Id}")).StatusCode);
+
+        await using var auditScope = _factory.Services.CreateAsyncScope();
+        var auditActions = await auditScope.ServiceProvider.GetRequiredService<AppDbContext>().AuditEvents
+            .Where(item => item.OrganizationId == organization.Id).Select(item => item.Action).ToListAsync();
+        Assert.Contains("sso.oidc.configured", auditActions);
+        Assert.Contains("sso.oidc.login", auditActions);
+    }
+
+    [Fact]
     public void Production_configuration_rejects_demo_or_insecure_values()
     {
         var insecure = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -354,7 +491,8 @@ public sealed class FoundationApiTests : IAsyncLifetime
             ["EMAIL_PROVIDER"] = "resend",
             ["RESEND_API_KEY"] = "re_test_configuration_only",
             ["EMAIL_FROM"] = "Switchyard <auth@example.com>",
-            ["MFA_ENCRYPTION_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            ["MFA_ENCRYPTION_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+            ["OIDC_ENCRYPTION_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
         }).Build();
         Program.ValidateProductionConfiguration(secure);
     }
@@ -383,6 +521,7 @@ public sealed class FoundationApiTests : IAsyncLifetime
     private sealed record MfaEnrollmentResult(string Secret);
     private sealed record MfaRecoveryResult(List<string> RecoveryCodes);
     private sealed record MfaChallengeResult(bool RequiresMfa, string ChallengeToken);
+    private sealed record OidcAuthorizationResult(string AuthorizationUrl);
 
     private static string Totp(string base32Secret)
     {
@@ -445,6 +584,12 @@ internal sealed class BrowserSession(HttpClient client, string csrf)
         request.Headers.Add("Cookie", _cookies); request.Headers.Add("X-CSRF-Token", csrf); return client.SendAsync(request);
     }
 
+    public Task<HttpResponseMessage> Put<T>(string path, T body)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(body) };
+        request.Headers.Add("Cookie", _cookies); request.Headers.Add("X-CSRF-Token", csrf); return client.SendAsync(request);
+    }
+
     public Task<HttpResponseMessage> Delete(string path)
     {
         var request = new HttpRequestMessage(HttpMethod.Delete, path);
@@ -456,4 +601,95 @@ internal sealed class BrowserSession(HttpClient client, string csrf)
         var request = new HttpRequestMessage(HttpMethod.Delete, path) { Content = JsonContent.Create(body) };
         request.Headers.Add("Cookie", _cookies); request.Headers.Add("X-CSRF-Token", csrf); return client.SendAsync(request);
     }
+}
+
+internal sealed record FakeOidcCode(string Nonce, string Email, string Subject, string[] Groups);
+
+internal sealed class FakeOidcProvider
+{
+    private readonly Dictionary<string, FakeOidcCode> _codes = new(StringComparer.Ordinal);
+    private RSA _rsa = RSA.Create(2048);
+    private string _keyId = Guid.NewGuid().ToString("N");
+    private int _jwksRequests;
+
+    public string Issuer => "https://identity.example.test";
+    public string ClientId => "switchyard-enterprise-test";
+    public string? LastCodeVerifier { get; private set; }
+    public string LastAuthorization { get; private set; } = "";
+    public int JwksRequests => _jwksRequests;
+
+    public void IssueCode(string code, string nonce, string email, string subject, string[] groups)
+    {
+        lock (_codes) _codes[code] = new FakeOidcCode(nonce, email, subject, groups);
+    }
+
+    public void RotateSigningKey()
+    {
+        _rsa = RSA.Create(2048);
+        _keyId = Guid.NewGuid().ToString("N");
+    }
+
+    public HttpResponseMessage Respond(HttpRequestMessage request)
+    {
+        var path = request.RequestUri!.AbsolutePath;
+        if (path.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
+            return Json(new
+            {
+                issuer = Issuer,
+                authorization_endpoint = $"{Issuer}/authorize",
+                token_endpoint = $"{Issuer}/token",
+                jwks_uri = $"{Issuer}/jwks",
+                code_challenge_methods_supported = new[] { "S256" }
+            });
+        if (path.EndsWith("/jwks", StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref _jwksRequests);
+            var parameters = _rsa.ExportParameters(false);
+            return Json(new { keys = new[] { new { kty = "RSA", use = "sig", alg = "RS256", kid = _keyId, n = WebEncoders.Base64UrlEncode(parameters.Modulus!), e = WebEncoders.Base64UrlEncode(parameters.Exponent!) } } });
+        }
+        if (path.EndsWith("/token", StringComparison.Ordinal))
+        {
+            var form = ParseForm(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            LastCodeVerifier = form["code_verifier"];
+            LastAuthorization = request.Headers.Authorization?.ToString() ?? "";
+            FakeOidcCode payload;
+            lock (_codes)
+            {
+                if (!_codes.Remove(form["code"], out payload!)) return Json(new { error = "invalid_grant" }, HttpStatusCode.BadRequest);
+            }
+            var key = new RsaSecurityKey(_rsa) { KeyId = _keyId };
+            var token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+            {
+                Issuer = Issuer,
+                Audience = ClientId,
+                IssuedAt = DateTime.UtcNow,
+                Expires = DateTime.UtcNow.AddMinutes(5),
+                SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.RsaSha256),
+                Claims = new Dictionary<string, object>
+                {
+                    ["sub"] = payload.Subject,
+                    ["email"] = payload.Email,
+                    ["email_verified"] = true,
+                    ["name"] = payload.Email.Split('@')[0],
+                    ["nonce"] = payload.Nonce,
+                    ["groups"] = payload.Groups
+                }
+            });
+            return Json(new { id_token = token, token_type = "Bearer", expires_in = 300 });
+        }
+        return new HttpResponseMessage(HttpStatusCode.NotFound);
+    }
+
+    private static Dictionary<string, string> ParseForm(string body) => body.Split('&', StringSplitOptions.RemoveEmptyEntries)
+        .Select(part => part.Split('=', 2)).ToDictionary(part => Uri.UnescapeDataString(part[0].Replace('+', ' ')), part => Uri.UnescapeDataString(part[1].Replace('+', ' ')), StringComparer.Ordinal);
+
+    private static HttpResponseMessage Json<T>(T value, HttpStatusCode status = HttpStatusCode.OK) => new(status)
+    {
+        Content = JsonContent.Create(value)
+    };
+}
+
+internal sealed class FakeOidcHandler(FakeOidcProvider provider) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(provider.Respond(request));
 }

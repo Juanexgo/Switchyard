@@ -40,6 +40,25 @@
   revoke other sessions and append audit events to every organization where the
   user is a member. Numeric TOTP login codes cannot be replayed for the same time
   step.
+- Each organization can bind one generic OpenID Connect provider. Provider
+  discovery and JWKS are fetched server-side; authorization uses code flow with
+  PKCE S256, random state and nonce. Login state is hashed, expires after five
+  minutes and is consumed atomically before the code exchange.
+- ID tokens require a trusted signature, exact issuer, configured audience,
+  lifetime and nonce. Signing-key cache misses trigger one forced discovery/JWKS
+  refresh so normal provider key rotation works without weakening validation.
+  The browser never supplies an accepted email, subject, role or domain.
+- OIDC client secrets and PKCE verifiers use AES-256-GCM with separate
+  authenticated contexts. Production requires a stable 32-byte base64
+  `OIDC_ENCRYPTION_KEY`; API responses never return the client secret.
+- Organization owners configure exact allowed domains, optional just-in-time
+  provisioning, a default viewer/developer role and explicit admin/developer
+  claim values. OIDC cannot grant ownership. Existing owners are never demoted
+  by claim synchronization.
+- Required-SSO policy is enforced by the backend membership boundary. Password
+  sessions lose access to that organization; only a listed owner with active MFA
+  remains as break-glass access. OIDC sessions are bound to the provider and
+  organization, while unrelated tenant IDs continue returning the same 404.
 - Development email uses the ignored local outbox. Registration may return the
   freshly generated code only when the host is explicitly Development, the file
   sender is active and no fixed test code is configured; the UI labels this as a
@@ -84,7 +103,7 @@
 ## Operational requirements
 
 Production must provide HTTPS, non-default database/demo passwords, random
-`API_KEY_HASH_KEY` and `MFA_ENCRYPTION_KEY` values, an explicit web origin,
+`API_KEY_HASH_KEY`, `MFA_ENCRYPTION_KEY` and `OIDC_ENCRYPTION_KEY` values, an explicit web origin,
 configured email delivery, and secret injection outside the image.
 The committed low-entropy `DEMO_SDK_KEY` is an explicitly local, replaceable test
 credential and is never suitable for deployment. Disable demo seeding outside
@@ -107,8 +126,8 @@ traffic abuse by itself. The upstream evaluation limiter still applies. Producti
 should add an edge limiter/WAF and inject `SWITCHYARD_SDK_KEY` from a secret
 manager rather than a plain container environment.
 
-Residual controls are stated as roadmap rather than implemented: enterprise
-OIDC/SSO, phishing-resistant WebAuthn/passkeys, KMS-backed secret management,
+Residual controls are stated as roadmap rather than implemented: phishing-resistant
+WebAuthn/passkeys, KMS-backed secret management,
 PostgreSQL RLS, external penetration testing and digest-pinned GitHub Actions.
 TOTP MFA is implemented, but it is not described as phishing-resistant. The
 remaining controls require deployment identity/infrastructure decisions and are

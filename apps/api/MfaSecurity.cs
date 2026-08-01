@@ -309,7 +309,7 @@ public static class MfaEndpoints
         challenge.User.LockoutEnd = null;
         challenge.User.LastLoginAt = now;
         await db.SaveChangesAsync();
-        await Program.IssueSession(context, db, challenge.UserId);
+        await Program.IssueSession(context, db, challenge.UserId, "mfa");
         await transaction.CommitAsync();
         return Results.Ok(new { challenge.User.Id, challenge.User.Email, challenge.User.DisplayName });
     }
