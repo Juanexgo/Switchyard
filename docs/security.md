@@ -82,6 +82,9 @@
 - Demo responses deny framing, sniffing, sensitive browser capabilities and
   cross-origin opener sharing; CSP restricts connections, images, forms, objects
   and base URLs to the store origin.
+- Local Next.js development adds `unsafe-eval` only to `script-src` because
+  React uses it for development diagnostics. Production builds omit that CSP
+  exception and retain the stricter script policy.
 - Billing never accepts card fields. Owner-only checkout creates a Stripe-hosted
   subscription session; subscription state changes only through a timestamped,
   signed and idempotently recorded webhook.

@@ -66,6 +66,7 @@ test("public positioning is bilingual, honest and accessible", async ({ page }) 
   const response = await page.goto("/");
 
   expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(response?.headers()["content-security-policy"]).not.toContain("'unsafe-eval'");
   expect(response?.headers()["x-frame-options"]).toBe("DENY");
   await expect(page.getByRole("heading", { name: /Describe el cambio/ })).toBeVisible();
   await expect(page.getByLabel("¿Qué quieres lanzar?")).toBeVisible();
@@ -403,6 +404,7 @@ test("audit metrics and live SDK demo render real seeded data", async ({ page })
   const demoOrigin = new URL(demoUrl).origin;
   const demoResponse = await page.goto(demoUrl);
   expect(demoResponse?.headers()["content-security-policy"]).toContain("connect-src 'self'");
+  expect(demoResponse?.headers()["content-security-policy"]).not.toContain("'unsafe-eval'");
   expect(demoResponse?.headers()["x-frame-options"]).toBe("DENY");
   const unsupportedEvaluation = await page.request.post(`${demoOrigin}/demo-store/gateway/api/sdk/evaluate`, {
     headers: { "Content-Type": "text/plain" },

@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-07-29
+Last updated: 2026-08-06
 
 ## Current status
 
@@ -602,6 +602,16 @@ to their own `localhost:8080`.
   organization-key SSO entry point. Playwright passes 14/14 in Chromium and
   Firefox, including the existing OTP/MFA journey and the new enterprise-login
   and provider-policy surfaces with Axe accessibility checks.
+
+## Development CSP compatibility fix — verified locally
+
+- Dashboard and demo-store CSP now add `unsafe-eval` only while Next.js runs in
+  development, removing the React diagnostic console error without weakening
+  deployed builds.
+- Development responses include the required exception. Fresh production builds
+  for both applications omit it; lint, strict typecheck and all workspace builds
+  pass. Production E2E assertions now guard against accidentally shipping the
+  development-only directive.
 
 ## Remaining limitations, not incomplete phases
 
