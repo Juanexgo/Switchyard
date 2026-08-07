@@ -9,5 +9,5 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test"
   },
-  "devDependencies": { "typescript": "6.0.3" }
+  "devDependencies": { "typescript": "7.0.2" }
 }
