@@ -21,7 +21,7 @@ jobs:
         language: ["csharp", "javascript-typescript", "python"]
     steps:
       - uses: actions/checkout@v4
-      - uses: github/codeql-action/init@v4
+      - uses: github/codeql-action/init@v4.37.3
         with:
           languages: ${{ matrix.language }}
       - if: matrix.language == 'csharp'
@@ -47,4 +47,4 @@ jobs:
           python-version: "3.14"
       - if: matrix.language == 'python'
         run: PYTHONPATH=packages/python-sdk/src python -m unittest discover -s packages/python-sdk/tests
-      - uses: github/codeql-action/analyze@v4
+      - uses: github/codeql-action/analyze@v4.37.3
