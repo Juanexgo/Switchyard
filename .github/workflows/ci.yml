@@ -55,7 +55,7 @@ jobs:
         python-version: ["3.11", "3.14"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with: { python-version: "${{ matrix.python-version }}" }
       - run: python -m compileall -q packages/python-sdk/src
       - run: PYTHONPATH=packages/python-sdk/src python -W error::ResourceWarning -m unittest discover -s packages/python-sdk/tests -v
